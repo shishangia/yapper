@@ -66,7 +66,7 @@ struct AIModelsView: View {
             Divider()
 
             Label {
-                Text("Used for dictation, microphone conversations, and imported files in your spoken language. Hindi and English, Hinglish, and languages this model cannot handle switch to a model that can. Changes apply to the next recording. Speaker detection uses a separate local model.")
+                Text("Used for dictation, microphone conversations, and imported files in your spoken language. Hindi and English, Hinglish, and languages this model cannot handle switch to a model that can. Changes apply to the next recording. Speaker detection uses a separate local model. Preferred words from Dictionary apply to Parakeet and Whisper models only, not to Cohere models or Tara.")
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "person.2")

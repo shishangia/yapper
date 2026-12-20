@@ -70,7 +70,7 @@ struct DictionaryView: View {
                 .frame(minHeight: 110, maxHeight: 160)
                 .accessibilityLabel("Preferred words, one per line")
                 .accessibilityIdentifier("preferredWords")
-            Text("Up to 50 names or terms.")
+            Text("Up to 50 names or terms. Parakeet and Whisper models use them; Cohere models and Tara do not.")
                 .font(Typography.caption)
                 .foregroundStyle(Color.textMuted)
 
