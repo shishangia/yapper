@@ -56,7 +56,7 @@ public partial class MainWindow : Window
         Top = SystemParameters.WorkArea.Top + (SystemParameters.WorkArea.Height - Height) / 2;
         ModelChoice.ItemsSource = ModelStore.Visible;
         ModelsList.ItemsSource = ModelStore.Visible;
-        ModelChoice.SelectedItem = ModelStore.Resolve(library.Data.Preferences.SelectedModel);
+        ModelChoice.SelectedItem = ModelStore.Resolve(library.Data.Preferences.SelectedModel, library.Data.Preferences.Language);
         ModelsList.SelectedItem = ModelChoice.SelectedItem;
         LanguageChoice.SelectedItem = LanguageChoice.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == library.Data.Preferences.Language) ?? LanguageChoice.Items[0];
         SyncDisplayedModel();
@@ -110,16 +110,13 @@ public partial class MainWindow : Window
         UpdateReady();
     }
 
-    private SpeechModel Chosen => SpokenLanguage == "hinglish"
-        ? ModelStore.Catalog.Single(m => m.Id == "whisper-hinglish")
-        : (SpeechModel)ModelChoice.SelectedItem;
+    private SpeechModel Chosen => ModelStore.ForLanguage((SpeechModel)ModelChoice.SelectedItem, SpokenLanguage);
     private string SpokenLanguage => (string)((ComboBoxItem)LanguageChoice.SelectedItem).Tag;
     private void SyncDisplayedModel()
     {
         var hinglish = SpokenLanguage == "hinglish";
-        var model = hinglish
-            ? ModelStore.Catalog.Single(m => m.Id == "whisper-hinglish")
-            : ModelStore.Resolve(library.Data.Preferences.SelectedModel);
+        var model = ModelStore.ForLanguage(
+            ModelStore.Resolve(library.Data.Preferences.SelectedModel, library.Data.Preferences.Language), SpokenLanguage);
         var wasInitialized = initialized;
         initialized = false;
         ModelChoice.SelectedItem = model;
@@ -409,6 +406,7 @@ public partial class MainWindow : Window
         }
         library.Save(library.Data with { Preferences = library.Data.Preferences with { SelectedModel = model.Id } });
         ModelsList.SelectedItem = model;
+        SyncDisplayedModel();
         UpdateReady();
     }
     private void ChooseCatalogModel(object sender, SelectionChangedEventArgs e)

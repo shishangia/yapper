@@ -12,11 +12,15 @@ enum TranscriptionEngineKind: String, Codable, CaseIterable {
     /// NVIDIA Parakeet models, run on-device via FluidAudio / CoreML.
     case parakeet
 
+    /// Cohere Transcribe models, run on-device via FluidAudio / CoreML.
+    case cohere
+
     /// Human-readable label for UI badges.
     var displayName: String {
         switch self {
         case .whisper: return "Whisper"
         case .parakeet: return "Parakeet"
+        case .cohere: return "Cohere"
         }
     }
 }

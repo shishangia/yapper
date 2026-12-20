@@ -197,12 +197,18 @@ class WhisperService {
             // Use WhisperKitConfig with optimized settings.
             // `downloadBase` keeps any tokenizer configs WhisperKit fetches out of
             // ~/Documents (the root cause of model-load failures on macOS 15, #38).
+            let tara = variant == AIModel.taraVariant
             let config = WhisperKitConfig(
                 model: variant,
                 downloadBase: ModelStorage.whisperKitBase,
                 modelFolder: modelFolder.path,
-                tokenizerFolder: ModelStorage.whisperKitBase,
-                computeOptions: ModelComputeOptions(),  // Uses GPU + Neural Engine
+                // Tara brings its own tokenizer with `<|mixedcode|>`.
+                tokenizerFolder: tara ? tokenizer : ModelStorage.whisperKitBase,
+                // Tara's conversion keeps the 1.3 GB encoder on the GPU: the Neural Engine compiler can
+                // take an hour on it. Its decoder is faster on the Neural Engine.
+                computeOptions: tara
+                    ? ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: .cpuAndGPU, textDecoderCompute: .cpuAndNeuralEngine)
+                    : ModelComputeOptions(),  // Uses GPU + Neural Engine
                 verbose: false,
                 logLevel: .error,
                 // The UI warms the selected model before recording. Avoid WhisperKit's
@@ -217,7 +223,9 @@ class WhisperService {
             // Start a watchdog timer that will flag a timeout
             let loadStart = Date()
 
-            pipe = try await WhisperKit(config)
+            let loaded = try await WhisperKit(config)
+            if tara { loaded.textDecoder = MixedCodeDecoder(inner: loaded.textDecoder) }
+            pipe = loaded
 
             let loadDuration = Date().timeIntervalSince(loadStart)
             lastLoadDuration = loadDuration
@@ -263,16 +271,31 @@ class WhisperService {
         print("Starting transcription for: \(audioFile.lastPathComponent)")
 
         do {
+            let tara = currentModelVariant == AIModel.taraVariant
             var options = decodingOptions(for: language)
-            if !preferredWords.isEmpty, let tokenizer = pipe.tokenizer {
+            // Whisper reads long recordings in voice-activity pieces: on one 26 minute file Turbo dropped 8% of
+            // the words, and with chunking it kept a 9.6 minute dictation whole (2026-12-17). Tara is cut below.
+            if !tara { options.chunkingStrategy = .vad }
+            // Tara has the full Large v3 decoder, where the word-list prompt dropped text in long dictations.
+            if !tara, !preferredWords.isEmpty, let tokenizer = pipe.tokenizer {
                 options.promptTokens = Array(tokenizer.encode(text: preferredWords.joined(separator: ", ")).prefix(192))
             }
             let samples = try await Task.detached(priority: .userInitiated) {
                 Self.trimmingLongSilences(try AudioConverter().resampleAudioFile(audioFile))
             }.value
-            let results = try await pipe.transcribe(audioArray: samples, decodeOptions: options)
-            let text = Self.normalizedTranscription(
-                from: results.map { $0.text }.joined(separator: " "))
+            var texts: [String] = []
+            // Tara's decoder window stops at 224 tokens and Devanagari takes about 8 a second.
+            for range in tara ? Self.dictationPieces(samples) : [samples.indices] {
+                let piece = Array(samples[range])
+                var pieceOptions = options
+                if tara {
+                    let detected = try await pipe.detectLangauge(audioArray: piece).language
+                    pieceOptions.language = Self.taraLanguage(detected)
+                }
+                let results = try await pipe.transcribe(audioArray: piece, decodeOptions: pieceOptions)
+                texts.append(results.map { $0.text }.joined(separator: " "))
+            }
+            let text = Self.normalizedTranscription(from: texts.joined(separator: " "))
 
             print("Transcription complete: \(text.count) characters")
             return text
@@ -327,8 +350,9 @@ class WhisperService {
                 config: VadSegmentationConfig(minSpeechDuration: 0.15, minSilenceDuration: 0.5,
                     maxSpeechDuration: 10, speechPadding: 0.15))
         }.value
+        let tara = currentModelVariant == AIModel.taraVariant
         let ranges: [Range<Int>]
-        if !wordTimestamps && language != "mixed" {
+        if !wordTimestamps && language != "mixed" && !tara {
             ranges = speech.isEmpty ? [] : [0..<samples.count]
         } else {
             ranges = ConversationAlignment.speechChunks(
@@ -341,7 +365,13 @@ class WhisperService {
             let offset = Double(range.lowerBound) / 16000
             let end = Double(range.upperBound) / 16000
             var options = Self.conversationDecodingOptions(wordTimestamps: wordTimestamps)
-            if currentModelVariant == AIModel.hinglishVariant {
+            if tara {
+                options = Self.taraDecodingOptions(options)
+                options.withoutTimestamps = true
+                options.wordTimestamps = false
+                let detected = try await pipe.detectLangauge(audioArray: audio).language
+                options.language = Self.taraLanguage(detected)
+            } else if currentModelVariant == AIModel.hinglishVariant {
                 // This fine-tune uses Whisper's English token to emit Roman-script
                 // Hindi/English rather than translating speech into English.
                 options.language = "en"
@@ -359,6 +389,16 @@ class WhisperService {
                 options.detectLanguage = false
             }
             let results = try await pipe.transcribe(audioArray: audio, decodeOptions: options)
+            if tara {
+                // Tara gives no word timings, so the whole piece (at most 12 s) goes to the speaker it overlaps most.
+                let text = Self.normalizedTranscription(from: results.map(\.text).joined(separator: " "))
+                if !text.isEmpty {
+                    output.append(ConversationWord(text: (output.isEmpty ? "" : " ") + text, start: offset, end: end,
+                        hasReliableTiming: false, allowsWholeRangeAssignment: true))
+                }
+                progress(Double(index + 1) / Double(max(1, ranges.count)))
+                continue
+            }
             for result in results where !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let words = result.segments.flatMap { segment -> [ConversationWord] in
                     if !wordTimestamps {
@@ -427,6 +467,57 @@ class WhisperService {
         return output
     }
 
+    /// An all-zero recording means a muted or wrong input, not a quiet speaker (an idea from Handy).
+    nonisolated static func isDigitalSilence(_ url: URL) async -> Bool {
+        let samples = try? await Task.detached(priority: .userInitiated) { try AudioConverter().resampleAudioFile(url) }.value
+        return samples.map { !$0.isEmpty && $0.allSatisfy { $0 == 0 } } ?? false
+    }
+
+    /// Cuts audio longer than 18 s at the quietest 100 ms between 10 and 18 s into each piece.
+    nonisolated static func dictationPieces(_ samples: [Float], sampleRate: Int = 16000) -> [Range<Int>] {
+        let (shortest, longest, frame) = (10 * sampleRate, 18 * sampleRate, sampleRate / 10)
+        var pieces: [Range<Int>] = []
+        var start = 0
+        while samples.count - start > longest {
+            var cut = start + longest
+            var quietest = Float.infinity
+            for frameStart in stride(from: start + shortest, through: start + longest - frame, by: frame / 2) {
+                let energy = samples[frameStart..<frameStart + frame].reduce(0) { $0 + $1 * $1 }
+                if energy < quietest { quietest = energy; cut = frameStart + frame / 2 }
+            }
+            pieces.append(start..<cut)
+            start = cut
+        }
+        if start < samples.count { pieces.append(start..<samples.count) }
+        return pieces
+    }
+
+    /// Trelis Tara as tested through WhisperKit 1.1.0 on 2026-12-20 (work Mac): each piece is decoded once,
+    /// greedily, in the language `taraLanguage` picks. Devanagari is 3 bytes a letter, so the default
+    /// compression-ratio check fires on normal Hindi and the temperature fallback then samples garbled words;
+    /// the log-probability and no-speech checks misfire the same way. Pieces are cut beforehand.
+    static func taraDecodingOptions(_ base: DecodingOptions = DecodingOptions()) -> DecodingOptions {
+        var options = base
+        options.task = .transcribe
+        options.language = "hi"
+        options.detectLanguage = false
+        options.skipSpecialTokens = true
+        options.chunkingStrategy = ChunkingStrategy.none
+        options.compressionRatioThreshold = nil
+        options.logProbThreshold = nil
+        options.firstTokenLogProbThreshold = nil
+        options.noSpeechThreshold = nil
+        options.temperatureFallbackCount = 0
+        return options
+    }
+
+    /// The language WhisperKit's standalone detection finds for a piece picks Tara's mode: English stays
+    /// English, anything else (Hindi, or an Urdu or Chinese guess on Hindi speech) becomes Hindi mixed-code,
+    /// which MixedCodeDecoder marks with `<|mixedcode|>`. Detection inside `transcribe` returned Chinese for
+    /// Hindi speech; forcing Hindi everywhere translated English sentences (19.7% word errors on conversation
+    /// in PyTorch, against 8.8% with per-clip detection).
+    static func taraLanguage(_ detected: String) -> String { detected == "en" ? "en" : "hi" }
+
     static func conversationDecodingOptions(wordTimestamps: Bool = true) -> DecodingOptions {
         var options = DecodingOptions()
         options.task = .transcribe
@@ -448,6 +539,11 @@ class WhisperService {
     }
 
     private func decodingOptions(for language: String) -> DecodingOptions {
+        if currentModelVariant == AIModel.taraVariant {
+            var options = Self.taraDecodingOptions()
+            options.withoutTimestamps = true
+            return options
+        }
         if currentModelVariant == AIModel.hinglishVariant {
             return Self.dictationDecodingOptions(language: "en")
         }

@@ -240,14 +240,19 @@ struct GeneralSettingsTab: View {
                         Spacer()
                         // Recent languages sit above the full list; each tag appears once.
                         Picker("Speech language", selection: $transcriptionLanguage) {
+                            Text(ModelSelection.languageName(for: "en")).tag("en")
+                            if ModelSelection.tarasAvailable {
+                                Text(ModelSelection.languageName(for: ModelSelection.hindiEnglishLanguage))
+                                    .tag(ModelSelection.hindiEnglishLanguage)
+                            }
                             Text(ModelSelection.languageName(for: "hinglish")).tag("hinglish")
                             Text(ModelSelection.languageName(for: "auto")).tag("auto")
-                            if !recentLanguages.isEmpty {
+                            if !recentLanguages.filter({ $0.code != "en" }).isEmpty {
                                 Divider()
-                                ForEach(recentLanguages, id: \.code) { Text($0.name).tag($0.code) }
+                                ForEach(recentLanguages.filter { $0.code != "en" }, id: \.code) { Text($0.name).tag($0.code) }
                             }
                             Divider()
-                            ForEach(Self.whisperLanguages.filter { !recentLanguageCodes.contains($0.code) }, id: \.code) {
+                            ForEach(Self.whisperLanguages.filter { $0.code != "en" && !recentLanguageCodes.contains($0.code) }, id: \.code) {
                                 Text($0.name).tag($0.code)
                             }
                         }
@@ -257,7 +262,7 @@ struct GeneralSettingsTab: View {
                         .onChange(of: transcriptionLanguage) { updateRecentLanguages(code: transcriptionLanguage) }
                     }
 
-                    Text("Hinglish uses a dedicated local model to write Hindi and English in Latin script. Other choices are spoken-language hints and do not translate.")
+                    Text("The language picks the model. English uses your English model in Settings > Models. Hindi and English writes Hindi in Devanagari and English in Latin script; Hinglish writes both in Latin script. Other languages switch to a model that supports them. Nothing is translated.")
                         .font(Typography.captionSmall)
                         .foregroundStyle(Color.textMuted)
                         .padding(.top, 4)

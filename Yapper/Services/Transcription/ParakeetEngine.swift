@@ -3,13 +3,15 @@ import FluidAudio
 import CoreML
 
 enum ParakeetCatalog {
+    static let ultraVariant = "parakeet-ultra"
     static let v3Variant = "parakeet-tdt-0.6b-v3"
     static let v2Variant = "parakeet-tdt-0.6b-v2"
     static let ctc110mVariant = "parakeet-tdt-ctc-110m"
-    static let variants = [v3Variant, v2Variant, ctc110mVariant]
+    static let variants = [ultraVariant, v3Variant, v2Variant, ctc110mVariant]
 
     static func version(for variant: String) -> AsrModelVersion {
         switch variant {
+        case ultraVariant: return .ultra
         case v2Variant: return .v2
         case ctc110mVariant: return .tdtCtc110m
         default: return .v3
@@ -27,9 +29,11 @@ class ParakeetEngine: SpeechToTextEngine {
     var loadingStage = ""
     var currentModelVariant = ""
     private var manager: AsrManager?
+    private var preferredWords: [String] = []
+    private var keywordModels: CtcModels?
+    private var vocabulary: (words: [String], session: VocabularyBoostingSession)?
     private init() {}
-    // This TDT decoder has no hint-only vocabulary API; replacement rules remain explicit.
-    func setPreferredWords(_ words: [String]) {}
+    func setPreferredWords(_ words: [String]) { preferredWords = words }
 
     func loadModel(variant: String) async throws {
         if isInitialized, currentModelVariant == variant, manager != nil { return }
@@ -41,27 +45,10 @@ class ParakeetEngine: SpeechToTextEngine {
         let version = ParakeetCatalog.version(for: variant)
         let directory = ModelStorage.parakeetCacheDirectory(for: version)
         let models = try await Task.detached(priority: .userInitiated) {
-            // FluidAudio's convenience loader can download optional CTC weights even from a populated cache.
+            // loadLocal reads only this folder; FluidAudio's convenience loader can download optional CTC weights.
             let config = MLModelConfiguration()
             config.computeUnits = .cpuAndNeuralEngine
-            func load(_ name: String, cpu: Bool = false) throws -> MLModel {
-                let settings = MLModelConfiguration()
-                settings.computeUnits = cpu ? .cpuOnly : config.computeUnits
-                return try MLModel(contentsOf: directory.appendingPathComponent(name), configuration: settings)
-            }
-            let data = try Data(contentsOf: directory.appendingPathComponent(ModelNames.ASR.vocabularyFile))
-            let json = try JSONSerialization.jsonObject(with: data)
-            let vocabulary: [Int: String]
-            if let array = json as? [String] { vocabulary = Dictionary(uniqueKeysWithValues: array.enumerated().map { ($0.offset, $0.element) }) }
-            else if let values = json as? [String: String] {
-                vocabulary = Dictionary(uniqueKeysWithValues: values.compactMap { key, value in Int(key).map { ($0, value) } })
-            } else { throw ASRError.modelLoadFailed }
-            return try AsrModels(
-                encoder: version.hasFusedEncoder ? nil : load(version == .v3 ? ParakeetEncoderPrecision.int8.encoderFileName : ModelNames.ASR.encoderFile),
-                preprocessor: load(ModelNames.ASR.preprocessorFile, cpu: !version.hasFusedEncoder),
-                decoder: load(ModelNames.ASR.decoderFile),
-                joint: load(version == .v3 ? ModelNames.ASR.jointV3File : ModelNames.ASR.jointFile),
-                configuration: config, vocabulary: vocabulary, version: version)
+            return try AsrModels.loadLocal(from: directory, version: version, configuration: config)
         }.value
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
@@ -73,6 +60,8 @@ class ParakeetEngine: SpeechToTextEngine {
     func unload() async {
         await manager?.cleanup()
         manager = nil
+        keywordModels = nil
+        vocabulary = nil
         isInitialized = false
         currentModelVariant = ""
     }
@@ -93,7 +82,35 @@ class ParakeetEngine: SpeechToTextEngine {
     }
 
     func transcribe(audioFile: URL, language: String) async throws -> String {
-        try await result(audioFile: audioFile, language: language) { _ in }.text
+        let result = try await result(audioFile: audioFile, language: language) { _ in }
+        guard ["en", "auto"].contains(language), let session = await vocabularySession() else { return result.text }
+        let samples = try await Task.detached(priority: .userInitiated) {
+            try AudioConverter().resampleAudioFile(audioFile)
+        }.value
+        return await session.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: samples)?.text
+            ?? result.text
+    }
+
+    /// Preferred words correct English text after decoding: FluidAudio's English CTC keyword spotter
+    /// checks each word against the audio and replaces only close matches the audio supports. On a 9.6
+    /// minute dictation (2026-12-17) this fixed most listed names; decode-time bias barely moved them.
+    private func vocabularySession() async -> VocabularyBoostingSession? {
+        guard !preferredWords.isEmpty, ModelStorage.keywordModelsReady else { return nil }
+        if let vocabulary, vocabulary.words == preferredWords { return vocabulary.session }
+        do {
+            let models: CtcModels
+            if let keywordModels { models = keywordModels } else {
+                models = try await CtcModels.load(from: ModelStorage.keywordModelDirectory)
+                keywordModels = models
+            }
+            let context = CustomVocabularyContext(terms: preferredWords.map { CustomVocabularyTerm(text: $0) })
+            let session = try await VocabularyBoostingSession(vocabulary: context, ctcModels: models)
+            vocabulary = (preferredWords, session)
+            return session
+        } catch {
+            print("Preferred words unavailable for Parakeet: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     func transcribeConversation(audioFile: URL, language: String, wordTimestamps: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationWord] {

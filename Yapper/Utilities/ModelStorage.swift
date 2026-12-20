@@ -13,15 +13,22 @@ enum ModelStorage {
     static let hinglishRepository = "shrimalmadhur/whisperkit-hinglish"
     static let hinglishRevision = "918fdea849d10e21ad2eff86d255e337afe2b1dc"
     static let hinglishFolder = "Oriserve_Whisper-Hindi2Hinglish-Apex"
+    /// Trelis Tara converted to Core ML for WhisperKit (Apache-2.0), files at the repository root.
+    static let taraRepository = "jatsharma/whisper-hinglish-tara-coreml"
+    static let taraRevision = "a06cad171a0d761b4519d5b5f895a5fac3ca6291"
 
     static func whisperVariant(for variant: String) -> ModelVariant? {
-        if variant == AIModel.hinglishVariant || variant.contains("large-v3-v20240930") { return .largev3 }
+        if variant == AIModel.hinglishVariant || variant == AIModel.taraVariant || variant.contains("large-v3-v20240930") {
+            return .largev3
+        }
         let name = variant.replacingOccurrences(of: "openai_whisper-", with: "")
             .replacingOccurrences(of: "_turbo", with: "")
         return ModelVariant.allCases.first { $0.description == name }
     }
 
     static func tokenizerDirectory(for variant: String) -> URL? {
+        // Tara's own tokenizer adds `<|mixedcode|>`, which the stock Large v3 tokenizer lacks.
+        if variant == AIModel.taraVariant { return transcriptionModelDirectory(for: variant) }
         guard let model = whisperVariant(for: variant) else { return nil }
         return whisperKitBase.appendingPathComponent("models/openai/whisper-\(model.description)")
     }
@@ -30,8 +37,9 @@ enum ModelStorage {
         guard let model = AIModel.availableModels.first(where: { $0.variant == variant }) else { return false }
         if model.engine == .parakeet {
             let version = ParakeetCatalog.version(for: variant)
-            return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version)
+            return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version) && keywordModelsReady
         }
+        if model.engine == .cohere { return cohereModelReady(at: cohereDirectory) }
         guard let tokenizer = tokenizerDirectory(for: variant) else { return false }
         let root = transcriptionModelDirectory(for: variant)
         return ["AudioEncoder.mlmodelc", "TextDecoder.mlmodelc", "MelSpectrogram.mlmodelc", "config.json"].allSatisfy {
@@ -42,10 +50,10 @@ enum ModelStorage {
     }
 
     static func transcriptionModelDirectory(for variant: String) -> URL {
-        if variant == AIModel.hinglishVariant {
-            let hub = HubApiWrapper(downloadBase: whisperKitBase)
-            return hub.localRepoLocation(.init(id: hinglishRepository))
-                .appendingPathComponent(hinglishFolder, isDirectory: true)
+        if let model = AIModel.availableModels.first(where: { $0.variant == variant }),
+           let repository = model.downloadRepository {
+            let repo = HubApiWrapper(downloadBase: whisperKitBase).localRepoLocation(.init(id: repository))
+            return model.downloadFolder.map { repo.appendingPathComponent($0, isDirectory: true) } ?? repo
         }
         return whisperKitModelsDir.appendingPathComponent(variant, isDirectory: true)
     }
@@ -68,6 +76,30 @@ enum ModelStorage {
 
     static var fluidAudioModelsDir: URL {
         whisperKitBase.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+    }
+
+    /// FluidAudio's English CTC model, which checks preferred words against the audio for Parakeet.
+    static var keywordModelDirectory: URL {
+        fluidAudioModelsDir.appendingPathComponent(CtcModelVariant.ctc110m.repo.folderName, isDirectory: true)
+    }
+
+    static var keywordModelsReady: Bool { CtcModels.modelsExist(at: keywordModelDirectory) }
+
+    /// `ModelHub.download` places the repo's `q8/` folder here.
+    static var cohereDirectory: URL {
+        fluidAudioModelsDir.appendingPathComponent(CohereCatalog.model.repo.folderName, isDirectory: true)
+    }
+
+    /// Every required file is present and no interrupted download left `.partial` weights behind.
+    static func cohereModelReady(at directory: URL) -> Bool {
+        let files = FileManager.default
+        guard CohereCatalog.requiredFiles.allSatisfy({ files.fileExists(atPath: directory.appendingPathComponent($0).path) })
+        else { return false }
+        let items = files.enumerator(at: directory, includingPropertiesForKeys: nil)
+        while let item = items?.nextObject() as? URL {
+            if item.pathExtension == "partial" { return false }
+        }
+        return true
     }
 
     static var nemotronSpeakerDirectory: URL {

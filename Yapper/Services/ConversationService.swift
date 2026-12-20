@@ -15,7 +15,9 @@ final class LocalConversationProcessor: ConversationProcessing {
     static let speakerConfig = Nemotron3Config.fast128
     static var diarizerDirectory: URL { ModelStorage.nemotronSpeakerDirectory }
     static var speakerModelURL: URL {
-        diarizerDirectory.appendingPathComponent("monolithic/\(speakerConfig.modelFileName)")
+        // FluidAudio 0.18 moved monolithic presets to `monolithic/v2/` (re-exports that compile for
+        // the Neural Engine on M3-class chips); installs holding the old bundle download it once.
+        diarizerDirectory.appendingPathComponent("\(speakerConfig.hubSubdirectory)/\(speakerConfig.modelFileName)")
     }
     static var speakerVersionURL: URL {
         diarizerDirectory.appendingPathComponent(ModelNames.Nemotron3.weightsVersionFile)
@@ -33,7 +35,7 @@ final class LocalConversationProcessor: ConversationProcessing {
 
     static func transcriptionModelsReady(variant: String) -> Bool {
         ModelStorage.transcriptionModelReady(variant)
-            && (AIModel.engineKind(for: variant) == .parakeet || speechModelReady)
+            && (AIModel.engineKind(for: variant) != .whisper || speechModelReady)
     }
 
     static var speakerModelsReady: Bool {

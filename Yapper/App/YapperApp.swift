@@ -18,8 +18,13 @@ enum YapperLauncher {
         if AppEnvironment.isRunningTests {
             NSApplication.shared.run()
         } else {
-            AIModel.migrateRemovedSelection()
+            let migrated = AIModel.migrateRemovedSelection()
             ModelSelection.registerDefaults()
+            // Fetch a removed model's replacement now, so the first dictation after the update works.
+            let variant = ModelSelection.selectedVariant()
+            if migrated, !ModelStorage.transcriptionModelReady(variant) {
+                ModelDownloadService.shared.downloadModel(variant: variant)
+            }
             YapperApp.main()
         }
     }

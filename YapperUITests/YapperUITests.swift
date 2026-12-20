@@ -91,7 +91,7 @@ final class YapperUITests: XCTestCase {
                 AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
             }
             app.buttons["sidebar.settings"].click(); app.buttons["settings.tab.models"].click()
-            XCTAssertTrue(app.descendants(matching: .any)["model.metric.speed.parakeet-tdt-0.6b-v3"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["model.metric.speed.parakeet-ultra"].waitForExistence(timeout: 5))
             capture(app.windows.firstMatch, name: "\(appearance) model comparison narrow")
             if let window = (windows as? [AXUIElement])?.first {
                 var size = CGSize(width: 1200, height: 800)
@@ -102,6 +102,16 @@ final class YapperUITests: XCTestCase {
                 app.buttons["sidebar.\(route)"].click()
                 capture(app.windows.firstMatch, name: "\(appearance) \(route)")
             }
+            app.buttons["settings.tab.general"].click()
+            let language = app.popUpButtons["Speech language"]
+            XCTAssertTrue(language.waitForExistence(timeout: 5))
+            language.click()
+            XCTAssertTrue(app.menuItems["English"].waitForExistence(timeout: 5))
+            let languageMenu = try XCTUnwrap(app.menus.allElementsBoundByIndex.first {
+                $0.frame.width > 0 && $0.menuItems["Hinglish (Latin script)"].exists
+            })
+            capture(languageMenu, name: "\(appearance) spoken language menu")
+            app.typeKey(.escape, modifierFlags: [])
             let statusItem = app.statusItems.firstMatch
             XCTAssertTrue(statusItem.waitForExistence(timeout: 5))
             statusItem.click()

@@ -8,8 +8,28 @@ var tests = new (string Name, Action Run)[]
         var words = new[] { new SpeechWord("Hello", 0, .5), new SpeechWord(" there", .5, 1), new SpeechWord(" friend", 1, 1.5) };
         var transcript = Alignment.Align(words, [new("a", 0, 1.5), new("b", .6, .9)], true);
         Equal("Hello there friend", transcript.PlainText);
-        True(transcript.Segments.Any(s => s.SpeakerId is null));
-        Equal("1", transcript.Segments[0].SpeakerId);
+        // The overlapped word stays with the previous speaker instead of needing review.
+        True(transcript.Segments.All(s => s.SpeakerId == "1"));
+    }),
+    ("speaker rule: more overlap, nearby words, short flips and sub-word tokens", () =>
+    {
+        SpeakerTurn[] ab = [new("a", 0, 1), new("b", 1, 2)];
+        var boundary = Alignment.Align([new(" reply", .95, 1.15), new(" sure", 1.3, 1.6)], ab, true);
+        Equal(1, boundary.Segments.Count);
+        Equal("1", boundary.Segments[0].SpeakerId);
+        SpeakerTurn[] one = [new("a", 1, 2)];
+        Equal("1", Alignment.Align([new(" later", 2.6, 2.9)], one, true).Segments[0].SpeakerId);
+        True(Alignment.Align([new(" far", 4, 4.3)], one, true).Segments[0].SpeakerId is null);
+        var flips = Alignment.Align(
+            [new(" we", .5, .9), new(" should", 1, 1.3), new(" go", 1.3, 1.7), new(" yes", 3.6, 3.9), new(" okay", 4.6, 5)],
+            [new("a", 0, 1), new("b", 1, 1.3), new("a", 1.3, 3), new("b", 3.6, 3.9), new("a", 4.6, 6)], true);
+        Equal("1,2,1", string.Join(",", flips.Segments.Select(s => s.SpeakerId)));
+        Equal(" we should go", flips.Segments[0].Text);
+        var tokens = Alignment.Align(
+            [new(" Hello", .2, .6), new(" intern", .9, 1.15), new("ational", 1.2, 1.4), new(" friends", 1.6, 2), new(" today", 2.1, 2.5)],
+            [new("a", 0, 1.2), new("b", 1.2, 3)], true);
+        Equal(" Hello international| friends today", string.Join("|", tokens.Segments.Select(s => s.Text)));
+        Equal("1,2", string.Join(",", tokens.Segments.Select(s => s.SpeakerId)));
     }),
     ("single speaker and reading continuity", () =>
     {
@@ -132,8 +152,8 @@ var tests = new (string Name, Action Run)[]
     {
         var preferences = JsonSerializer.Deserialize<Preferences>("{\"SelectedModel\":\"whisper-small\"}")!;
         Equal("System", preferences.Theme); True(preferences.AutoCheckUpdates); True(!preferences.IncludeTimestamps);
-        Equal("hinglish", preferences.Language);
-        Equal("hinglish", new Preferences().Language); True(new Preferences().AutoEdit);
+        Equal("en", preferences.Language);
+        Equal("en", new Preferences().Language); Equal("parakeet-v3-2026-12", new Preferences().SelectedModel); True(new Preferences().AutoEdit);
         var explicitChoices = JsonSerializer.Deserialize<Preferences>("{\"Language\":\"auto\",\"AutoEdit\":false}")!;
         Equal("auto", explicitChoices.Language); True(!explicitChoices.AutoEdit);
         WithLibrary(root =>

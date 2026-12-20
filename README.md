@@ -20,7 +20,7 @@ Both apps check GitHub for updates and ask before installing one.
 - Cleans up what you said: filler sounds, accidental repeats, capitalization, and spoken commands such as "new paragraph", "bullet point", "scratch that" and "at the rate" for "@". On macOS 26 with Apple Intelligence turned on, an optional on-device pass tidies the text further, and the original is always kept in History.
 - Learns your names. Fix a misheard word right after Yapper pastes it (Mac) or in History, and it goes into your preferred words.
 - Transcribes audio files and microphone conversations, with optional speaker labels for up to eight people and timestamped turns you can edit. The Mac app also reads WhatsApp `.opus` voice notes.
-- Speaks your languages. New installs default to Hindi-English (Hinglish) in Latin script; Whisper covers many more, and Parakeet is a fast option for English and European languages.
+- Speaks your languages. New installs dictate in English with Parakeet (TDT v2 on Mac, TDT v3 on Windows), the most accurate English model in Yapper that also, on Mac, learns your names from your preferred words. On Mac, Cohere Transcribe 2.0 is an option with the best English benchmark score, but it cannot use preferred words. Choose Hindi and English in Settings (Mac with 16 GB or more) to switch to Tara, which writes Hindi in Devanagari and English in Latin script, or Hinglish to write both in Latin script. Other languages switch to Parakeet Ultra for European languages and Whisper Large v3 Turbo for the rest.
 - Keeps recordings, transcripts, preferred words and snippets on your computer.
 
 ## Privacy

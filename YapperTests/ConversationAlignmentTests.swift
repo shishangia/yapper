@@ -20,10 +20,11 @@ final class ConversationAlignmentTests: XCTestCase {
         ]
         let result = ConversationAlignment.align(words: words, turns: turns, detectSpeakers: true)
         XCTAssertEqual(result.plainText, words.map(\.text).joined())
-        XCTAssertEqual(result.segments.map(\.speakerID), ["1", "2", "1", nil])
+        // The overlapped word stays with the previous speaker; the stray word joins the nearest turn.
+        XCTAssertEqual(result.segments.map(\.speakerID), ["1", "2", "1"])
         XCTAssertEqual(result.speakerIDs, ["1", "2"])
         XCTAssertFalse(result.formattedText.contains("Speaker uncertain"))
-        XCTAssertTrue(result.formattedText.contains("†"))
+        XCTAssertFalse(result.formattedText.contains("†"))
     }
 
     func testSingleSpeakerAndShortReply() {
@@ -49,25 +50,67 @@ final class ConversationAlignmentTests: XCTestCase {
         }
     }
 
-    func testBoundaryWordIsUnknownRatherThanGuessed() {
-        let result = ConversationAlignment.align(words: [.init(text: " reply", start: 0.9, end: 1.1)], turns: [
-            .init(speakerID: "a", start: 0, end: 1), .init(speakerID: "b", start: 1, end: 2)
-        ], detectSpeakers: true)
-        XCTAssertNil(result.segments.first?.speakerID)
-        XCTAssertEqual(result.plainText, " reply")
+    func testBoundaryWordGoesToTheSpeakerWithMoreOverlap() {
+        let turns: [ConversationSpeakerTurn] = [.init(speakerID: "a", start: 0, end: 1), .init(speakerID: "b", start: 1, end: 2)]
+        let result = ConversationAlignment.align(words: [
+            .init(text: " reply", start: 0.95, end: 1.15), .init(text: " sure", start: 1.3, end: 1.6)
+        ], turns: turns, detectSpeakers: true)
+        XCTAssertEqual(result.segments.map(\.speakerID), ["1"])
+        XCTAssertEqual(result.plainText, " reply sure")
     }
 
-    func testWholeSegmentFallbackRequiresOneTurnToCoverIt() {
+    func testWordJustOutsideItsTurnGetsTheSpeakerAndDistantWordNeedsReview() {
+        let turns: [ConversationSpeakerTurn] = [.init(speakerID: "a", start: 1, end: 2)]
+        let late = ConversationAlignment.align(words: [.init(text: " done", start: 1.9, end: 2.1)], turns: turns, detectSpeakers: true)
+        XCTAssertEqual(late.segments.first?.speakerID, "1")
+        let gap = ConversationAlignment.align(words: [.init(text: " later", start: 2.6, end: 2.9)], turns: turns, detectSpeakers: true)
+        XCTAssertEqual(gap.segments.first?.speakerID, "1")
+        let distant = ConversationAlignment.align(words: [.init(text: " far", start: 4, end: 4.3)], turns: turns, detectSpeakers: true)
+        XCTAssertNil(distant.segments.first?.speakerID)
+    }
+
+    func testShortFlipInsideAPhraseIsRelabelledButAPausedReplyIsKept() {
+        let turns: [ConversationSpeakerTurn] = [
+            .init(speakerID: "a", start: 0, end: 1.0), .init(speakerID: "b", start: 1.0, end: 1.3),
+            .init(speakerID: "a", start: 1.3, end: 3), .init(speakerID: "b", start: 3.6, end: 3.9),
+            .init(speakerID: "a", start: 4.6, end: 6),
+        ]
+        let words: [ConversationWord] = [
+            .init(text: " we", start: 0.5, end: 0.9), .init(text: " should", start: 1.0, end: 1.3),
+            .init(text: " go", start: 1.3, end: 1.7), .init(text: " yes", start: 3.6, end: 3.9),
+            .init(text: " okay", start: 4.6, end: 5.0),
+        ]
+        let result = ConversationAlignment.align(words: words, turns: turns, detectSpeakers: true)
+        XCTAssertEqual(result.segments.map(\.speakerID), ["1", "2", "1"])
+        XCTAssertEqual(result.segments.map(\.text), [" we should go", " yes", " okay"])
+    }
+
+    func testSubwordTokensShareTheirWordsSpeaker() {
+        let turns: [ConversationSpeakerTurn] = [.init(speakerID: "a", start: 0, end: 1.2), .init(speakerID: "b", start: 1.2, end: 3)]
+        let words: [ConversationWord] = [
+            .init(text: " Hello", start: 0.2, end: 0.6), .init(text: " intern", start: 0.9, end: 1.15),
+            .init(text: "ational", start: 1.2, end: 1.4), .init(text: " friends", start: 1.6, end: 2.0),
+            .init(text: " today", start: 2.1, end: 2.5),
+        ]
+        let result = ConversationAlignment.align(words: words, turns: turns, detectSpeakers: true)
+        XCTAssertEqual(result.segments.map(\.text), [" Hello international", " friends today"])
+        XCTAssertEqual(result.segments.map(\.speakerID), ["1", "2"])
+    }
+
+    func testWholeSegmentUsesTheSameOverlapRule() {
         let segment = ConversationWord(
             text: " Whole phrase", start: 1, end: 3, hasReliableTiming: false,
             allowsWholeRangeAssignment: true)
         let covered = ConversationAlignment.align(words: [segment],
             turns: [.init(speakerID: "a", start: 0.5, end: 3.5)], detectSpeakers: true)
         XCTAssertEqual(covered.segments.first?.speakerID, "1")
-        let boundary = ConversationAlignment.align(words: [segment], turns: [
-            .init(speakerID: "a", start: 0.5, end: 2), .init(speakerID: "b", start: 2, end: 3.5)
+        let boundary = ConversationAlignment.align(words: [segment, .init(text: " next", start: 3.1, end: 3.4)], turns: [
+            .init(speakerID: "a", start: 0.5, end: 1.5), .init(speakerID: "b", start: 1.5, end: 3.5)
         ], detectSpeakers: true)
-        XCTAssertNil(boundary.segments.first?.speakerID)
+        XCTAssertEqual(boundary.segments.map(\.speakerID), ["1"])
+        let distant = ConversationAlignment.align(words: [segment],
+            turns: [.init(speakerID: "a", start: 4.5, end: 6)], detectSpeakers: true)
+        XCTAssertNil(distant.segments.first?.speakerID)
     }
 
     func testPartialWordMetadataPreservesAllSourceText() {
@@ -158,8 +201,9 @@ final class ConversationAlignmentTests: XCTestCase {
         XCTAssertEqual(transcript.segments[0].speakerID, "1")
         XCTAssertEqual(transcript.plainText, "Hi, how's it going?")
         let overlap = turns + [.init(speakerID: "b", start: 2.5, end: 2.7)]
-        let uncertain = ConversationAlignment.align(words: words, turns: overlap, detectSpeakers: true)
-        XCTAssertNil(uncertain.segments.first?.speakerID)
+        let blip = ConversationAlignment.align(words: words, turns: overlap, detectSpeakers: true)
+        XCTAssertEqual(blip.plainText, "Hi, how's it going?")
+        XCTAssertTrue(blip.segments.allSatisfy { $0.speakerID != nil })
     }
 
     func testReadingBlocksPreserveEvidenceAndMarkUnassignedText() throws {
@@ -246,7 +290,6 @@ final class ConversationAlignmentTests: XCTestCase {
         XCTAssertFalse(options.withoutTimestamps)
         XCTAssertEqual(options.task, .transcribe)
         XCTAssertEqual(options.concurrentWorkerCount, 1)
-        XCTAssertTrue(AIModel.availableModels.contains { $0.variant == "openai_whisper-large-v3" })
         XCTAssertTrue(AIModel.availableModels.contains { $0.variant == "openai_whisper-large-v3-v20240930_turbo" })
     }
 }

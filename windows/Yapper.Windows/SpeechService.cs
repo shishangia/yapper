@@ -51,7 +51,7 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
             Touch();
             if (!models.Ready(model)) return;
             cancellation.ThrowIfCancellationRequested();
-            if (model.Id == "parakeet-v3") EnsureParakeet(model);
+            if (IsParakeet(model)) EnsureParakeet(model);
             else EnsureWhisper(model, language, detailed, new Progress<(string, double)>(), cancellation, vocabulary);
             cancellation.ThrowIfCancellationRequested();
         }
@@ -71,13 +71,13 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref disposeRequested) != 0, this);
                 Touch();
                 if (!models.Ready(model)) throw new InvalidOperationException("Download the selected model first.");
-                if (model.Id == "parakeet-v3" && language is not ("auto" or "en")) throw new InvalidOperationException("Choose Whisper for Hindi, Gujarati, or Chinese.");
+                if (IsParakeet(model) && language is not ("auto" or "en")) throw new InvalidOperationException("Choose Whisper for Hindi, Gujarati, or Chinese.");
                 if (model.Id == "whisper-hinglish" && language is "gu" or "zh")
                     throw new InvalidOperationException("Choose a multilingual Whisper model for Gujarati or Chinese.");
                 cancellation.ThrowIfCancellationRequested();
                 progress.Report(("Transcribing locally", 0));
                 var prepare = Stopwatch.StartNew();
-                var prepared = model.Id == "parakeet-v3" ? EnsureParakeet(model)
+                var prepared = IsParakeet(model) ? EnsureParakeet(model)
                     : EnsureWhisper(model, language, speakers && !single, progress, cancellation, vocabulary);
                 var preparationSeconds = prepared ? prepare.Elapsed.TotalSeconds : 0;
                 cancellation.ThrowIfCancellationRequested();
@@ -85,9 +85,9 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
                 List<SpeechWord> words;
                 try
                 {
-                    words = model.Id == "parakeet-v3" ? Parakeet(samples) : await Whisper(samples, cancellation);
+                    words = IsParakeet(model) ? Parakeet(samples) : await Whisper(samples, cancellation);
                 }
-                catch (Exception error) when (model.Id != "parakeet-v3" && !whisperCpu && error is not OperationCanceledException)
+                catch (Exception error) when (!IsParakeet(model) && !whisperCpu && error is not OperationCanceledException)
                 {
                     // The GPU backend can fail at inference time; retry once on CPU and stay there for this session.
                     cancellation.ThrowIfCancellationRequested();
@@ -204,6 +204,8 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
         return result;
     }
 
+    private static bool IsParakeet(SpeechModel model) => model.Id.StartsWith("parakeet", StringComparison.Ordinal);
+
     private bool EnsureParakeet(SpeechModel model)
     {
         if (parakeetModel == model.Id && parakeetRecognizer is not null) return false;
@@ -233,10 +235,15 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
         for (var i = 0; i < result.Tokens.Length; i++)
         {
             var text = result.Tokens[i].Replace('▁', ' ');
+            // Text drops the first word's leading space, which otherwise split "Hello" into an unlabelled "H".
+            if (offset == 0) text = text.TrimStart();
             var index = result.Text.IndexOf(text, offset, StringComparison.Ordinal);
             if (index < 0 || text.Length == 0) continue;
             var start = i < result.Timestamps.Length ? result.Timestamps[i] : 0;
-            var end = i < result.Durations.Length ? start + result.Durations[i] : start;
+            // The sherpa-onnx 1.13.8 C# binding reads Durations from the native tokens_arr field, so its values
+            // are pointer bytes that left every word without a speaker; a token lasts until the next starts, at most 0.5 s.
+            var next = i + 1 < result.Timestamps.Length ? result.Timestamps[i + 1] : start + .08f;
+            var end = Math.Min(next, start + .5f);
             if (index > offset) words.Add(new(result.Text[offset..index], start, end, false));
             words.Add(new(text, start, end, end > start));
             offset = index + text.Length;

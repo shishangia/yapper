@@ -6,6 +6,7 @@ class TranscriptionManager {
     static let shared = TranscriptionManager()
     private let whisper: any SpeechToTextEngine
     private let parakeet: any SpeechToTextEngine
+    private let cohere: any SpeechToTextEngine
     private let gate: NativeInferenceGate
     private(set) var activeKind: TranscriptionEngineKind = .whisper
     private(set) var warmingVariant: String?
@@ -45,7 +46,7 @@ class TranscriptionManager {
     }
 
     init(whisper: (any SpeechToTextEngine)? = nil, parakeet: (any SpeechToTextEngine)? = nil,
-         gate: NativeInferenceGate? = nil,
+         cohere: (any SpeechToTextEngine)? = nil, gate: NativeInferenceGate? = nil,
          selectedVariant: @escaping @MainActor () -> String = { ModelSelection.selectedVariant() },
          modelReady: @escaping @MainActor (String) -> Bool = { ModelStorage.transcriptionModelReady($0) },
          autoEditEnabled: @escaping @MainActor () -> Bool = { UserDefaults.standard.bool(forKey: "enableAutoEdit") },
@@ -59,6 +60,7 @@ class TranscriptionManager {
          }) {
         self.whisper = whisper ?? WhisperService.shared
         self.parakeet = parakeet ?? ParakeetEngine.shared
+        self.cohere = cohere ?? CohereEngine.shared
         self.gate = gate ?? .shared
         self.selectedVariant = selectedVariant
         self.modelReady = modelReady
@@ -100,7 +102,13 @@ class TranscriptionManager {
         return task
     }
 
-    private var activeEngine: any SpeechToTextEngine { activeKind == .whisper ? whisper : parakeet }
+    private var activeEngine: any SpeechToTextEngine {
+        switch activeKind {
+        case .whisper: return whisper
+        case .parakeet: return parakeet
+        case .cohere: return cohere
+        }
+    }
     var isInitialized: Bool { activeEngine.isInitialized }
     var isLoading: Bool { activeEngine.isLoading }
     var isTranscribing: Bool { activeEngine.isTranscribing }

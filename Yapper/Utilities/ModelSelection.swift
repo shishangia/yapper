@@ -19,12 +19,27 @@ enum ModelSelection {
 
     /// Value meaning "no model selected yet" — the single shared default.
     static let none = ""
-    static let defaultLanguage = "hinglish"
+    /// New installs dictate in English with the best English model; Hinglish is a choice in Settings.
+    static let defaultLanguage = "en"
+    static let hinglishLanguage = "hinglish"
+    static let hindiEnglishLanguage = "hindi-english"
+    /// Tara is 3.1 GB and needs a Mac with 16 GB of memory.
+    static var tarasAvailable: Bool { DeviceCapability.current.ramGB >= 16 }
 
-    /// Hinglish is an output format backed by its specialist local model. The
-    /// normal model selection remains available for every other language.
-    static func resolvedVariant(_ selected: String, language: String) -> String {
-        language == defaultLanguage ? AIModel.hinglishVariant : selected
+    /// The spoken language picks the model. Hinglish and Hindi with English are backed by their specialist
+    /// models (Hindi alone uses Tara too). A language the selected model cannot handle goes to Parakeet Ultra
+    /// for European languages and Whisper Turbo for the rest; automatic detection goes to Turbo.
+    static func resolvedVariant(_ selected: String, language: String, tarasAvailable: Bool = tarasAvailable) -> String {
+        if language == hinglishLanguage { return AIModel.hinglishVariant }
+        if language == hindiEnglishLanguage { return tarasAvailable ? AIModel.taraVariant : AIModel.hinglishVariant }
+        if language == "hi", tarasAvailable { return AIModel.taraVariant }
+        guard let model = AIModel.availableModels.first(where: { $0.variant == selected }),
+              !model.supports(language: language) else { return selected }
+        let turbo = "openai_whisper-large-v3-v20240930_turbo"
+        let fallbacks = language == "auto" ? [turbo] : [ParakeetCatalog.ultraVariant, turbo]
+        return fallbacks.first { variant in
+            AIModel.availableModels.first { $0.variant == variant }?.supports(language: language) == true
+        } ?? selected
     }
 
     /// Existing explicit language choices remain untouched by registered defaults.
@@ -33,13 +48,28 @@ enum ModelSelection {
         hinglishReady: () -> Bool = { ModelStorage.transcriptionModelReady(AIModel.hinglishVariant) }
     ) {
         if let domain {
+            let earlierInstall = !(defaults.persistentDomain(forName: domain) ?? [:]).isEmpty
             keepLegacyDefaults(defaults, domain: domain)
             repairStrandedAuto(defaults, domain: domain, hinglishReady: hinglishReady)
+            keepHinglishForEarlierInstalls(defaults, domain: domain, earlierInstall: earlierInstall)
         }
         defaults.register(defaults: [
             "transcriptionLanguage": defaultLanguage,
+            defaultsKey: AIModel.recommendedModel().variant,
             "enableAutoEdit": true,
         ])
+    }
+
+    /// From 1.1.1 to 1.3.x installs defaulted to Hinglish without saving it. Those installs keep
+    /// Hinglish rather than switching silently; only new installs start in English. Runs once, after
+    /// the older migrations, so a saved Auto or explicit language is left alone.
+    private static func keepHinglishForEarlierInstalls(_ defaults: UserDefaults, domain: String, earlierInstall: Bool) {
+        let migratedKey = "didKeepHinglishDefault"
+        let stored = defaults.persistentDomain(forName: domain) ?? [:]
+        guard stored[migratedKey] == nil else { return }
+        defaults.set(true, forKey: migratedKey)
+        guard earlierInstall, stored["transcriptionLanguage"] == nil else { return }
+        defaults.set(hinglishLanguage, forKey: "transcriptionLanguage")
     }
 
     /// Before 1.1.1, "auto" and Auto Edit off were unsaved @AppStorage fallbacks. Persist them
@@ -71,7 +101,7 @@ enum ModelSelection {
         defaults.set(true, forKey: repairedKey)
         guard stored["transcriptionLanguage"] as? String == "auto",
               (stored[defaultsKey] as? String ?? none).isEmpty, hinglishReady() else { return }
-        defaults.set(defaultLanguage, forKey: "transcriptionLanguage")
+        defaults.set(hinglishLanguage, forKey: "transcriptionLanguage")
     }
 
     /// The one name for each spoken-language choice, shared by Settings,
@@ -79,7 +109,8 @@ enum ModelSelection {
     static func languageName(for code: String) -> String {
         switch code {
         case "auto": return "Detect automatically"
-        case defaultLanguage: return "Hinglish (Latin script)"
+        case hinglishLanguage: return "Hinglish (Latin script)"
+        case hindiEnglishLanguage: return "Hindi and English"
         case "mixed": return "Hindi, Gujarati and English (experimental)"
         default: return GeneralSettingsTab.whisperLanguages.first { $0.code == code }?.name ?? code
         }

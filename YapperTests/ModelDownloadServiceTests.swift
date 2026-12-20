@@ -167,7 +167,8 @@ final class ModelDownloadServiceTests: XCTestCase {
 
     @MainActor
     func testSharedTokenizerSurvivesOneCanceledDownload() async throws {
-        let large = "openai_whisper-large-v3"
+        // Turbo and the Hinglish fine-tune share the Large v3 tokenizer.
+        let large = AIModel.hinglishVariant
         let turbo = "openai_whisper-large-v3-v20240930_turbo"
         var ready = false
         var tokenizerCalls = 0
@@ -216,7 +217,7 @@ final class ModelDownloadServiceTests: XCTestCase {
 
     @MainActor
     func testDownloadCompletionDoesNotSelectOrWaitForWarmup() async throws {
-        let variant = ParakeetCatalog.v3Variant
+        let variant = ParakeetCatalog.ultraVariant
         var ready = false
         var completed: [String] = []
         let service = ModelDownloadService(downloadWeights: { _, _ in ready = true },

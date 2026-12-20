@@ -205,17 +205,19 @@ struct ModelRow: View {
         Task { @MainActor in
             _ = await downloadService.deleteModel(variant: model.variant)
             if selectedModel == model.variant { selectedModel = ModelSelection.none }
-            if model.isHinglish { transcriptionLanguage = "auto" }
+            if model.languageCode == transcriptionLanguage { transcriptionLanguage = "auto" }
             isDeletingModel = false
         }
     }
 
     private func loadAndSelectModel() {
-        if model.isHinglish {
-            transcriptionLanguage = ModelSelection.defaultLanguage
+        if let code = model.languageCode {
+            transcriptionLanguage = code
         } else {
             selectedModel = model.variant
-            if transcriptionLanguage == ModelSelection.defaultLanguage { transcriptionLanguage = "auto" }
+            if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {
+                transcriptionLanguage = "auto"
+            }
         }
         transcription.warmSelectedModel()
     }
