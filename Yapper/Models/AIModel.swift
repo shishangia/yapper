@@ -72,7 +72,7 @@ struct AIModel: Identifiable, Equatable {
             name: "Parakeet Ultra",
             variant: ParakeetCatalog.ultraVariant,
             details: "The fastest and the default for English. It learns your preferred words and also covers 24 European languages.",
-            size: "0.6 GB",
+            size: "0.7 GB",
             speed: 9.8,
             accuracy: 9.3,
             englishWER: 6.56,
