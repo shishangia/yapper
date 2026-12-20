@@ -43,7 +43,7 @@ var tests = new (string Name, Func<Task> Run)[]
     }),
     ("warm-up leaves the caller responsive for both engines", async () =>
     {
-        foreach (var id in new[] { "whisper-tiny", "parakeet-v3" })
+        foreach (var id in new[] { "whisper-tiny", "parakeet-ultra" })
         {
             using var service = new SpeechService(new());
             await OnDedicatedCaller(async caller =>

@@ -17,7 +17,8 @@ public sealed record Recording(Guid Id, DateTimeOffset Date, string Text, double
 }
 public sealed record UsageEntry(Guid Id, DateTimeOffset Date, int Words, double Seconds);
 public sealed record DictionaryRule(string Trigger, string Replacement, bool Enabled = true);
-public sealed record Preferences(string SelectedModel = "whisper-turbo", string Language = "hinglish", bool ToggleRecording = true,
+// New installs dictate in English with Parakeet Ultra; saved preferences keep their language and model.
+public sealed record Preferences(string SelectedModel = "parakeet-ultra", string Language = "en", bool ToggleRecording = true,
     string Hotkey = "Control+Alt+Space", bool AutoEdit = true, string Theme = "System",
     bool AutoCheckUpdates = true, DateTimeOffset? LastUpdateCheck = null, bool IncludeTimestamps = false,
     int ModelIdleMinutes = 5, string PreferredWords = "");

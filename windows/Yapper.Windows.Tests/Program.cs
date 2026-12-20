@@ -8,6 +8,20 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
+        // The spoken language picks the model; removed model ids move to the closest kept model.
+        var ultra = ModelStore.Resolve("parakeet-v3");
+        var turbo = ModelStore.Resolve("whisper-turbo");
+        if (ultra.Id != "parakeet-ultra" || ModelStore.Resolve("whisper-large", "en").Id != "parakeet-ultra"
+            || ModelStore.Resolve("whisper-large", "auto").Id != "whisper-turbo" || ModelStore.Resolve("whisper-tiny").Id != "whisper-turbo"
+            || ModelStore.ForLanguage(ultra, "en") != ultra || ModelStore.ForLanguage(ultra, "auto") != ultra
+            || ModelStore.ForLanguage(ultra, "hi") != turbo || ModelStore.ForLanguage(ultra, "zh") != turbo
+            || ModelStore.ForLanguage(ultra, "hinglish").Id != "whisper-hinglish" || ModelStore.ForLanguage(turbo, "gu") != turbo
+            || ModelStore.Visible.First() != ultra || ModelStore.Visible.Any(m => m.Id is "whisper-large" or "parakeet-v3"))
+        {
+            Console.Error.WriteLine("Model routing or removed-model migration failed.");
+            return 1;
+        }
+        Console.WriteLine("PASS model routing and removed-model migration");
         var app = new Application();
         var field = new TextBox { AcceptsReturn = true, MinHeight = 150 };
         var window = new Window { Title = "Yapper disposable paste test", Content = field, Width = 500, Height = 250 };

@@ -57,6 +57,9 @@ if (string.IsNullOrWhiteSpace(single.PlainText) || single.Segments.Any(s => s.Sp
 var multiResult = await service.Transcribe(samples, model, "en", true, false, progress, CancellationToken.None);
 var multi = multiResult.Transcript;
 if (string.IsNullOrWhiteSpace(multi.PlainText) || multi.Warning is not null) throw new Exception("Native speaker pipeline failed: " + multi.Warning);
+// The CI clip says "... meet tomorrow afternoon ..."; Parakeet runs exactly what new installs dictate with.
+if (model.Id.StartsWith("parakeet") && !multi.PlainText.Contains("tomorrow", StringComparison.OrdinalIgnoreCase))
+    throw new Exception("Parakeet missed a clear word: " + multi.PlainText);
 if (model.Id == "whisper-hinglish" && multi.PlainText.Any(c => c is >= '\u0900' and <= '\u097F'))
     throw new Exception("Hinglish model returned Devanagari output.");
 var reused = await service.Transcribe(samples, model, "en", true, false, progress, CancellationToken.None);

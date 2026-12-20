@@ -47,6 +47,8 @@ jobs:
           $env:YAPPER_NEMOTRON_HELPER = "$PWD/dist/windows/app/Yapper.Nemotron.exe"
           dotnet run --project windows/Yapper.Native.Tests -c Release -- "$PWD/dist/windows/test-models" "$PWD/dist/windows/test-speech.wav"
           if ($LASTEXITCODE -ne 0) { throw 'Native speech test failed' }
+          dotnet run --project windows/Yapper.Native.Tests -c Release -- "$PWD/dist/windows/test-models" "$PWD/dist/windows/test-speech.wav" parakeet-ultra
+          if ($LASTEXITCODE -ne 0) { throw 'Native Parakeet Ultra test failed' }
       - name: Actual textbox paste and clipboard tests
         run: dotnet run --project windows/Yapper.Windows.Tests -c Release
       - name: Install package and test native UI
