@@ -125,10 +125,7 @@ final class YapperUITests: XCTestCase {
                 })
             capture(popup, name: "\(appearance) menu popup")
             app.buttons["menu.open"].click()
-            // Last: listing input devices asks for the microphone, and that prompt covers the window.
-            app.buttons["sidebar.settings"].firstMatch.click()
-            app.buttons["settings.tab.audio"].firstMatch.click()
-            capture(app.windows.firstMatch, name: "\(appearance) settings audio")
+            // Settings > Audio is left out: listing input devices asks a freshly built app for the microphone.
             app.terminate()
             for phase in ["idle", "recording", "processing", "warming"] {
                 app.launchArguments = ["--uitesting", "-ApplePersistenceIgnoreState", "YES", "-appTheme", appearance,
