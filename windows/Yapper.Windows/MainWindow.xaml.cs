@@ -201,6 +201,31 @@ public partial class MainWindow : Window
         SyncDisplayedModel();
         UpdateReady();
     }
+    /// Hinglish switches to its own model, so the person confirms it first; the previous language stays
+    /// selected until they do and its model is downloaded.
+    private void ChangeLanguage(object sender, SelectionChangedEventArgs e)
+    {
+        if (!initialized) return;
+        if (SpokenLanguage != "hinglish" || library.Data.Preferences.Language == "hinglish") { ChangePreferences(sender, e); return; }
+        ShowLanguage(library.Data.Preferences.Language);
+        SyncDisplayedModel();
+        // After the picker closes, so the dialog does not open inside its selection change.
+        Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = new LanguageSwitchDialog(ModelStore.ForLanguage(Chosen, "hinglish"), models) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+            ShowLanguage("hinglish");
+            ChangePreferences(sender, e);
+            _ = RefreshModelStorage();
+        });
+    }
+    private void ShowLanguage(string language)
+    {
+        var wasInitialized = initialized;
+        initialized = false;
+        LanguageChoice.SelectedItem = LanguageChoice.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == language) ?? LanguageChoice.Items[0];
+        initialized = wasInitialized;
+    }
     private bool Begin()
     {
         if (jobs.IsBusy || updateBusy) { Status.Text = "Wait for the current job or update to finish."; return false; }

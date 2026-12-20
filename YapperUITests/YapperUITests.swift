@@ -142,6 +142,61 @@ final class YapperUITests: XCTestCase {
     }
 
     @MainActor
+    func testHindiLanguagesAskBeforeSwitching() throws {
+        for appearance in ["Light", "Dark"] {
+            let app = XCUIApplication()
+            addTeardownBlock { @MainActor in app.terminate() }
+            app.launchArguments = ["--uitesting", "-ApplePersistenceIgnoreState", "YES", "-appTheme", appearance,
+                "-selectedModelVariant", "parakeet-tdt-0.6b-v2", "-transcriptionLanguage", "en"]
+            app.launch()
+            openDashboard()
+            XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 10))
+            app.buttons["sidebar.settings"].click()
+            app.buttons["settings.tab.general"].click()
+            let language = app.popUpButtons["Speech language"]
+            XCTAssertTrue(language.waitForExistence(timeout: 5))
+            for choice in ["Hinglish (Latin script)", "Hindi and English"] {
+                language.click()
+                let item = app.menuItems[choice]
+                XCTAssertTrue(item.waitForExistence(timeout: 5))
+                item.click()
+                let prompt = app.windows["Spoken language"]
+                XCTAssertTrue(prompt.buttons["languageSwitch.switch"].waitForExistence(timeout: 5))
+                capture(prompt, name: "\(appearance) switch to \(choice)")
+                prompt.buttons["languageSwitch.cancel"].click()
+                XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+                XCTAssertEqual(language.value as? String, "English")
+            }
+            if appearance == "Light" {
+                // Switch downloads with progress; Cancel stops it and keeps English.
+                language.click()
+                app.menuItems["Hinglish (Latin script)"].click()
+                let prompt = app.windows["Spoken language"]
+                XCTAssertTrue(prompt.buttons["languageSwitch.switch"].waitForExistence(timeout: 5))
+                prompt.buttons["languageSwitch.switch"].click()
+                XCTAssertTrue(prompt.progressIndicators.firstMatch.waitForExistence(timeout: 5))
+                XCTAssertFalse(prompt.buttons["languageSwitch.switch"].isEnabled)
+                capture(prompt, name: "Downloading Hinglish before switching")
+                prompt.buttons["languageSwitch.cancel"].click()
+                XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+                XCTAssertEqual(language.value as? String, "English")
+            }
+            app.buttons["sidebar.transcribeAudio"].click()
+            let conversationLanguage = app.popUpButtons["conversationLanguage"]
+            XCTAssertTrue(conversationLanguage.waitForExistence(timeout: 5))
+            conversationLanguage.click()
+            app.menuItems["Hinglish (Latin script)"].click()
+            let prompt = app.windows["Spoken language"]
+            XCTAssertTrue(prompt.buttons["languageSwitch.cancel"].waitForExistence(timeout: 5))
+            capture(app.windows.firstMatch, name: "\(appearance) Transcribe audio asks before Hinglish")
+            prompt.buttons["languageSwitch.cancel"].click()
+            XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(conversationLanguage.value as? String, "English")
+            app.terminate()
+        }
+    }
+
+    @MainActor
     private func openDashboard() {
         NSWorkspace.shared.open(URL(string: "yapper-dev://open")!)
     }

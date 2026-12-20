@@ -42,34 +42,58 @@ enum ModelSelection {
         } ?? selected
     }
 
-    /// Existing explicit language choices remain untouched by registered defaults.
+    /// Runs the launch migrations. Returns the model to download now when an update changed the model
+    /// dictation uses and it is not on this Mac, so the first dictation after the update works.
+    static func migrateAtLaunch(
+        _ defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
+        hinglishReady: () -> Bool = { ModelStorage.transcriptionModelReady(AIModel.hinglishVariant) },
+        modelReady: (String) -> Bool = { ModelStorage.transcriptionModelReady($0) }
+    ) -> String? {
+        // Registered first, so a removed model of an install without a saved language moves to the English default.
+        let movedToEnglish = registerDefaults(defaults, domain: domain, hinglishReady: hinglishReady)
+        let migrated = AIModel.migrateRemovedSelection(defaults)
+        let variant = selectedVariant(defaults)
+        return (movedToEnglish || migrated) && !variant.isEmpty && !modelReady(variant) ? variant : nil
+    }
+
+    /// Existing explicit language choices remain untouched by registered defaults. Returns true when
+    /// an earlier install moved from its unsaved Hinglish default to English.
+    @discardableResult
     static func registerDefaults(
         _ defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
         hinglishReady: () -> Bool = { ModelStorage.transcriptionModelReady(AIModel.hinglishVariant) }
-    ) {
+    ) -> Bool {
+        var movedToEnglish = false
         if let domain {
             let earlierInstall = !(defaults.persistentDomain(forName: domain) ?? [:]).isEmpty
             keepLegacyDefaults(defaults, domain: domain)
             repairStrandedAuto(defaults, domain: domain, hinglishReady: hinglishReady)
-            keepHinglishForEarlierInstalls(defaults, domain: domain, earlierInstall: earlierInstall)
+            movedToEnglish = useEnglishForEarlierInstalls(defaults, domain: domain, earlierInstall: earlierInstall)
         }
         defaults.register(defaults: [
             "transcriptionLanguage": defaultLanguage,
             defaultsKey: AIModel.recommendedModel().variant,
             "enableAutoEdit": true,
         ])
+        return movedToEnglish
     }
 
-    /// From 1.1.1 to 1.3.x installs defaulted to Hinglish without saving it. Those installs keep
-    /// Hinglish rather than switching silently; only new installs start in English. Runs once, after
-    /// the older migrations, so a saved Auto or explicit language is left alone.
-    private static func keepHinglishForEarlierInstalls(_ defaults: UserDefaults, domain: String, earlierInstall: Bool) {
-        let migratedKey = "didKeepHinglishDefault"
+    /// From 1.1.1 to 1.3.x installs defaulted to Hinglish without saving it. From 1.4.1 they dictate in
+    /// English like new installs. 1.4.0 saved Hinglish for them instead (`didKeepHinglishDefault`), and
+    /// that stays: nothing tells it apart from a person who chose Hinglish. An install that never saved a
+    /// general model, or saved a Hindi one, gets the English default, so English never lands on
+    /// "No model selected" or a Hindi model. Runs once, after the older migrations.
+    private static func useEnglishForEarlierInstalls(_ defaults: UserDefaults, domain: String, earlierInstall: Bool) -> Bool {
+        let migratedKey = "didUseEnglishDefault"
         let stored = defaults.persistentDomain(forName: domain) ?? [:]
-        guard stored[migratedKey] == nil else { return }
+        guard stored[migratedKey] == nil else { return false }
         defaults.set(true, forKey: migratedKey)
-        guard earlierInstall, stored["transcriptionLanguage"] == nil else { return }
-        defaults.set(hinglishLanguage, forKey: "transcriptionLanguage")
+        guard earlierInstall, stored["didKeepHinglishDefault"] == nil, stored["transcriptionLanguage"] == nil else { return false }
+        if let selected = stored[defaultsKey] as? String,
+           selected.isEmpty || AIModel.availableModels.contains(where: { $0.variant == selected && $0.languageCode != nil }) {
+            defaults.set(AIModel.recommendedModel().variant, forKey: defaultsKey)
+        }
+        return true
     }
 
     /// Before 1.1.1, "auto" and Auto Edit off were unsaved @AppStorage fallbacks. Persist them
@@ -92,8 +116,9 @@ enum ModelSelection {
     }
 
     /// 1.1.2's first migration persisted "auto" for fresh 1.1.1 Hinglish installs, which never
-    /// saved a general model, leaving dictation with "No model selected". Restore Hinglish once,
-    /// only when its model is already downloaded and no general model was ever chosen.
+    /// saved a general model, leaving dictation with "No model selected". Remove that "auto" once, only
+    /// when the Hinglish model is downloaded and no general model was ever chosen: such an install never
+    /// chose a language, so it gets the English default like the others.
     private static func repairStrandedAuto(_ defaults: UserDefaults, domain: String, hinglishReady: () -> Bool) {
         let repairedKey = "didRepairStrandedAutoLanguage"
         let stored = defaults.persistentDomain(forName: domain) ?? [:]
@@ -101,7 +126,7 @@ enum ModelSelection {
         defaults.set(true, forKey: repairedKey)
         guard stored["transcriptionLanguage"] as? String == "auto",
               (stored[defaultsKey] as? String ?? none).isEmpty, hinglishReady() else { return }
-        defaults.set(hinglishLanguage, forKey: "transcriptionLanguage")
+        defaults.removeObject(forKey: "transcriptionLanguage")
     }
 
     /// The one name for each spoken-language choice, shared by Settings,
@@ -114,6 +139,34 @@ enum ModelSelection {
         case "mixed": return "Hindi, Gujarati and English (experimental)"
         default: return GeneralSettingsTab.whisperLanguages.first { $0.code == code }?.name ?? code
         }
+    }
+
+    /// The model to confirm before the spoken language changes, or nil to change it at once. A Hindi
+    /// model (Hinglish or Tara) always asks unless it is already in use; English asks only while its
+    /// model is not on this Mac. Other languages change at once.
+    static func modelToConfirm(
+        language: String, current: String, selected: String,
+        ready: (String) -> Bool, tarasAvailable: Bool = tarasAvailable
+    ) -> AIModel? {
+        let variant = resolvedVariant(selected, language: language, tarasAvailable: tarasAvailable)
+        guard language != current, let model = AIModel.availableModels.first(where: { $0.variant == variant }) else { return nil }
+        if model.languageCode != nil {
+            let inUse = variant == resolvedVariant(selected, language: current, tarasAvailable: tarasAvailable)
+            return inUse && ready(variant) ? nil : model
+        }
+        return language == "en" && !ready(variant) ? model : nil
+    }
+
+    /// What the confirmed model writes and what it costs, in one line.
+    static func switchNote(for model: AIModel, tarasAvailable: Bool = tarasAvailable) -> String {
+        if model.isTara {
+            return "Tara writes Hindi in Devanagari and English in Latin script, without punctuation. It makes fewer mistakes than Hinglish on mixed speech but is about 7 times slower."
+        }
+        if model.isHinglish {
+            return "It writes Hindi and English in Latin script, the way you would type them. For English alone, English is much faster."
+                + (tarasAvailable ? " Hindi and English (Tara) makes fewer mistakes on mixed speech but is about 7 times slower." : "")
+        }
+        return model.details
     }
 
     static func selectedVariant(

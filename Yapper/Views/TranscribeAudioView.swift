@@ -36,14 +36,15 @@ struct TranscribeAudioView: View {
                     Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 16) {
                         GridRow {
                             Text("Language").foregroundStyle(Color.textSecondary)
-                            Picker("Spoken language", selection: $session.language) {
+                            Picker("Spoken language", selection: Binding(get: { session.language }, set: { code in
+                                LanguageSwitchPrompt.shared.pick(code, current: session.language) { session.selectLanguage(code) }
+                            })) {
                                 ForEach((ModelSelection.tarasAvailable ? ["en", ModelSelection.hindiEnglishLanguage] : ["en"])
                                     + ["hinglish", "auto", "hi", "gu", "zh", "mixed"], id: \.self) {
                                     Text(ModelSelection.languageName(for: $0)).tag($0)
                                 }
                             }
                             .labelsHidden().accessibilityIdentifier("conversationLanguage")
-                            .onChange(of: session.language) { session.selectLanguage(session.language) }
                         }
                         GridRow {
                             Text("Detect speakers").foregroundStyle(Color.textSecondary)

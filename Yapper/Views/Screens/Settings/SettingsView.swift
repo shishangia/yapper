@@ -239,7 +239,9 @@ struct GeneralSettingsTab: View {
                             .foregroundStyle(Color.textPrimary)
                         Spacer()
                         // Recent languages sit above the full list; each tag appears once.
-                        Picker("Speech language", selection: $transcriptionLanguage) {
+                        Picker("Speech language", selection: Binding(get: { transcriptionLanguage }, set: { code in
+                            LanguageSwitchPrompt.shared.pick(code) { transcriptionLanguage = code }
+                        })) {
                             Text(ModelSelection.languageName(for: "en")).tag("en")
                             if ModelSelection.tarasAvailable {
                                 Text(ModelSelection.languageName(for: ModelSelection.hindiEnglishLanguage))

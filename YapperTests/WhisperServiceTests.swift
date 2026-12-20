@@ -452,43 +452,95 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(ModelSelection.resolvedVariant(ModelSelection.none, language: "en"), ModelSelection.none)
     }
 
-    func testEarlierInstallsKeepImplicitHinglishButNotAnExplicitLanguage() throws {
-        for (stored, expected) in [(nil, "hinglish"), ("en", "en"), ("auto", "auto")] as [(String?, String)] {
-            let suite = "Yapper-Keep-Hinglish-\(UUID().uuidString)"
+    func testEarlierInstallsWithoutALanguageMoveToEnglishButKeepASavedOne() throws {
+        let cases: [(String?, Bool, String)] = [(nil, false, "en"), ("en", false, "en"), ("auto", false, "auto"),
+            ("hinglish", false, "hinglish"), ("hinglish", true, "hinglish"), (ModelSelection.hindiEnglishLanguage, true, ModelSelection.hindiEnglishLanguage)]
+        for (stored, ran140, expected) in cases {
+            let suite = "Yapper-English-Default-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             // A 1.3.x install: its earlier launches saved these flags but never the Hinglish default.
             defaults.set(true, forKey: "hasCompletedOnboarding")
             defaults.set(true, forKey: "didKeepLegacyLanguageDefaults")
             defaults.set(true, forKey: "didRepairStrandedAutoLanguage")
+            // 1.4.0 saved Hinglish for such an install; that cannot be told apart from a chosen Hinglish.
+            if ran140 { defaults.set(true, forKey: "didKeepHinglishDefault") }
             if let stored { defaults.set(stored, forKey: "transcriptionLanguage") }
-            ModelSelection.registerDefaults(defaults, domain: suite)
+            XCTAssertEqual(ModelSelection.registerDefaults(defaults, domain: suite), stored == nil)
             XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), expected)
-            defaults.set("en", forKey: "transcriptionLanguage")
-            ModelSelection.registerDefaults(defaults, domain: suite)
-            XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), "en")
+            XCTAssertEqual(defaults.persistentDomain(forName: suite)?["transcriptionLanguage"] as? String, stored)
+            XCTAssertFalse(ModelSelection.registerDefaults(defaults, domain: suite))
+            XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), expected)
         }
     }
 
-    func testImplicitHinglishUpgradeDoesNotCreateAnEmptyModelSelection() throws {
-        for selection in [nil, "", AIModel.hinglishVariant] as [String?] {
+    func testEnglishUpgradeSelectsAndDownloadsTheEnglishModel() throws {
+        let v2 = ParakeetCatalog.v2Variant
+        // 1.1.1 after using its implicit Hinglish model; a saved general model there marks a pre-1.1.1 install.
+        let firstRelease: [String?] = [nil, "", AIModel.hinglishVariant]
+        // 1.3.x, whose earlier launches saved the older migration flags.
+        let laterRelease: [String?] = [nil, "", AIModel.hinglishVariant, AIModel.taraVariant, ParakeetCatalog.v3Variant]
+        for (selection, later) in firstRelease.map({ ($0, false) }) + laterRelease.map({ ($0, true) }) {
             let suite = "Yapper-Hinglish-Upgrade-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             defaults.set(true, forKey: "hasCompletedOnboarding")
             if let selection { defaults.set(selection, forKey: ModelSelection.defaultsKey) }
-            // This is the saved state of 1.1.1 after using its implicit Hinglish model.
             defaults.set(Data("[]".utf8), forKey: "history_items")
-            ModelSelection.registerDefaults(defaults, domain: suite)
-            XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), "hinglish")
+            if later {
+                defaults.set(true, forKey: "didKeepLegacyLanguageDefaults")
+                defaults.set(true, forKey: "didRepairStrandedAutoLanguage")
+            }
+            let download = ModelSelection.migrateAtLaunch(defaults, domain: suite, hinglishReady: { true }, modelReady: { _ in false })
+            XCTAssertEqual(download, v2, "\(selection ?? "nil") \(later)")
+            XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), "en")
             XCTAssertTrue(defaults.bool(forKey: "enableAutoEdit"))
-            XCTAssertEqual(ModelSelection.selectedVariant(defaults), AIModel.hinglishVariant)
-            ModelSelection.registerDefaults(defaults, domain: suite)
-            XCTAssertEqual(ModelSelection.selectedVariant(defaults), AIModel.hinglishVariant)
+            XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
+            // Once only: a later launch fetches nothing more, even after the person deletes the model.
+            XCTAssertNil(ModelSelection.migrateAtLaunch(defaults, domain: suite, modelReady: { _ in false }))
+            XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
         }
+        // Nothing to fetch when the English model is already on this Mac.
+        let suite = "Yapper-Hinglish-Upgrade-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "hasCompletedOnboarding")
+        XCTAssertNil(ModelSelection.migrateAtLaunch(defaults, domain: suite, modelReady: { _ in true }))
+        XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
     }
 
-    func testStrandedAutoRepairsToHinglishOnlyWithoutAGeneralModel() throws {
+    func testHindiModelsAskBeforeSwitching() throws {
+        let v2 = ParakeetCatalog.v2Variant
+        func confirm(_ language: String, from current: String = "en", ready: Bool = true, tara: Bool = true) -> String? {
+            ModelSelection.modelToConfirm(language: language, current: current, selected: v2,
+                ready: { _ in ready }, tarasAvailable: tara)?.variant
+        }
+        let hindiEnglish = ModelSelection.hindiEnglishLanguage
+        XCTAssertEqual(confirm("hinglish"), AIModel.hinglishVariant)
+        XCTAssertEqual(confirm("hinglish", ready: false), AIModel.hinglishVariant)
+        XCTAssertEqual(confirm(hindiEnglish), AIModel.taraVariant)
+        XCTAssertEqual(confirm(hindiEnglish, tara: false), AIModel.hinglishVariant)
+        XCTAssertEqual(confirm("hi"), AIModel.taraVariant)
+        XCTAssertNil(confirm("hi", tara: false))
+        XCTAssertNil(confirm("hinglish", from: "hinglish", ready: false))
+        // The same Hindi model already in use does not ask again.
+        XCTAssertNil(confirm("hi", from: hindiEnglish))
+        XCTAssertEqual(confirm("hi", from: hindiEnglish, ready: false), AIModel.taraVariant)
+        XCTAssertEqual(confirm(hindiEnglish, from: "hinglish"), AIModel.taraVariant)
+        // English asks only while its model is missing; other languages never ask.
+        XCTAssertNil(confirm("en", from: "hinglish"))
+        XCTAssertEqual(confirm("en", from: "hinglish", ready: false), v2)
+        XCTAssertNil(confirm("fr", ready: false))
+        XCTAssertNil(confirm("auto", from: "hinglish", ready: false))
+
+        let tara = try XCTUnwrap(AIModel.availableModels.first { $0.isTara })
+        let apex = try XCTUnwrap(AIModel.availableModels.first { $0.isHinglish })
+        XCTAssertTrue(ModelSelection.switchNote(for: tara).contains("about 7 times slower"))
+        XCTAssertTrue(ModelSelection.switchNote(for: apex, tarasAvailable: true).contains("Tara"))
+        XCTAssertFalse(ModelSelection.switchNote(for: apex, tarasAvailable: false).contains("Tara"))
+    }
+
+    func testStrandedAutoMovesToEnglishOnlyWithoutAGeneralModel() throws {
         func profile(selected: String?, hinglishReady: Bool) throws -> (UserDefaults, String) {
             let suite = "Yapper-Stranded-Auto-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -504,15 +556,17 @@ final class WhisperServiceTests: XCTestCase {
         }
 
         let (stranded, strandedSuite) = try profile(selected: nil, hinglishReady: true)
-        XCTAssertEqual(stranded.string(forKey: "transcriptionLanguage"), "hinglish")
-        XCTAssertEqual(ModelSelection.selectedVariant(stranded), AIModel.hinglishVariant)
+        XCTAssertEqual(stranded.string(forKey: "transcriptionLanguage"), "en")
+        XCTAssertEqual(ModelSelection.selectedVariant(stranded), ParakeetCatalog.v2Variant)
         XCTAssertFalse(stranded.bool(forKey: "enableAutoEdit"))
         // One time only: a later explicit Auto choice is kept.
         stranded.set("auto", forKey: "transcriptionLanguage")
         ModelSelection.registerDefaults(stranded, domain: strandedSuite, hinglishReady: { true })
         XCTAssertEqual(stranded.string(forKey: "transcriptionLanguage"), "auto")
 
-        XCTAssertEqual(try profile(selected: "", hinglishReady: true).0.string(forKey: "transcriptionLanguage"), "hinglish")
+        let (empty, _) = try profile(selected: "", hinglishReady: true)
+        XCTAssertEqual(empty.string(forKey: "transcriptionLanguage"), "en")
+        XCTAssertEqual(ModelSelection.selectedVariant(empty), ParakeetCatalog.v2Variant)
         XCTAssertEqual(try profile(selected: nil, hinglishReady: false).0.string(forKey: "transcriptionLanguage"), "auto")
         XCTAssertEqual(try profile(selected: AIModel.hinglishVariant, hinglishReady: true).0.string(forKey: "transcriptionLanguage"), "auto")
         let (general, _) = try profile(selected: "openai_whisper-large-v3-v20240930_turbo", hinglishReady: true)
