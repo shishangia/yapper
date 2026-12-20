@@ -199,7 +199,7 @@ struct ModelRow: View {
         Task { @MainActor in
             _ = await downloadService.deleteModel(variant: model.variant)
             if selectedModel == model.variant { selectedModel = ModelSelection.none }
-            if model.languageCode == transcriptionLanguage { transcriptionLanguage = "auto" }
+            if model.languageCode == transcriptionLanguage { transcriptionLanguage = ModelSelection.defaultLanguage }
             isDeletingModel = false
         }
     }
@@ -209,9 +209,7 @@ struct ModelRow: View {
             LanguageSwitchPrompt.shared.pick(code) { transcriptionLanguage = code }
         } else {
             selectedModel = model.variant
-            if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {
-                transcriptionLanguage = "auto"
-            }
+            transcriptionLanguage = ModelSelection.languageAfterChoosingGeneralModel(current: transcriptionLanguage)
         }
         transcription.warmSelectedModel()
     }

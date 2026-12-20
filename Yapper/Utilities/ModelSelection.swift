@@ -162,6 +162,12 @@ enum ModelSelection {
         }
     }
 
+    /// The spoken language after someone picks a general model. A Hindi language would keep routing to
+    /// its own model, so it becomes English rather than Detect automatically, which goes to Whisper Turbo.
+    static func languageAfterChoosingGeneralModel(current: String) -> String {
+        AIModel.availableModels.contains { $0.languageCode == current } ? defaultLanguage : current
+    }
+
     /// The model to confirm before the spoken language changes, or nil to change it at once. A Hindi
     /// model (Hinglish or Tara) always asks unless it is already in use; English asks only while its
     /// model is not on this Mac. Other languages change at once.

@@ -589,6 +589,18 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(AIModel.recommendedModel(for: mac(4)).variant, ParakeetCatalog.v2Variant)
     }
 
+    func testChoosingAGeneralModelOnAHindiLanguageSwitchesToEnglish() {
+        for hindi in [ModelSelection.hinglishLanguage, ModelSelection.hindiEnglishLanguage] {
+            let language = ModelSelection.languageAfterChoosingGeneralModel(current: hindi)
+            XCTAssertEqual(language, "en")
+            // The picked model is used, not Whisper Turbo through Detect automatically.
+            XCTAssertEqual(ModelSelection.resolvedVariant(ParakeetCatalog.v2Variant, language: language), ParakeetCatalog.v2Variant)
+        }
+        for other in ["en", "auto", "fr", "hi"] {
+            XCTAssertEqual(ModelSelection.languageAfterChoosingGeneralModel(current: other), other)
+        }
+    }
+
     func testHindiModelsAskBeforeSwitching() throws {
         let v2 = ParakeetCatalog.v2Variant
         func confirm(_ language: String, from current: String = "en", ready: Bool = true, tara: Bool = true) -> String? {
