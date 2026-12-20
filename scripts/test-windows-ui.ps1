@@ -98,6 +98,28 @@ try {
     if ($saved.Preferences.Language -ne 'en') { throw "New library did not default to English: $($saved.Preferences.Language)" }
     if ($saved.Preferences.SelectedModel -ne 'parakeet-v3-2026-12') { throw "New library did not default to Parakeet: $($saved.Preferences.SelectedModel)" }
     if (!$saved.Preferences.AutoEdit) { throw 'New library did not enable local dictation cleanup' }
+    $language = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Spoken language'))
+    if (!$language) { throw 'Spoken language picker missing' }
+    $language.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $hinglish = $language.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Hinglish · Latin script'))
+    if (!$hinglish) { throw 'Hinglish choice missing' }
+    $hinglish.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $prompt = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while (!$prompt -and [DateTime]::UtcNow -lt $deadline) {
+        $prompt = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Yapper · Spoken language'))
+        if (!$prompt) { Start-Sleep -Milliseconds 100 }
+    }
+    if (!$prompt) { throw 'Hinglish did not ask before switching' }
+    Start-Sleep -Milliseconds 300
+    Capture-Window $prompt 'Dark-hinglish-switch'
+    $cancelSwitch = $prompt.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'languageSwitchCancel'))
+    if (!$cancelSwitch) { throw 'Language switch has no Cancel button' }
+    $cancelSwitch.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 500
+    $kept = Get-Content (Join-Path $testRoot 'library.json') -Raw | ConvertFrom-Json
+    if ($kept.Preferences.Language -ne 'en') { throw "Cancel did not keep English: $($kept.Preferences.Language)" }
+    Write-Host 'PASS Hinglish asks first and Cancel keeps English'
     Select-Page 'sidebar.history'
     $entry = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
     if (!$entry) { throw 'Synthetic history entry did not load' }
