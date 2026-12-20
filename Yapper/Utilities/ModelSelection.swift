@@ -22,11 +22,17 @@ enum ModelSelection {
     /// New installs dictate in English with the best English model; Hinglish is a choice in Settings.
     static let defaultLanguage = "en"
     static let hinglishLanguage = "hinglish"
+    static let hindiEnglishLanguage = "hindi-english"
+    /// Tara is 3.1 GB and needs a Mac with 16 GB of memory.
+    static var tarasAvailable: Bool { DeviceCapability.current.ramGB >= 16 }
 
-    /// The spoken language picks the model. Hinglish is an output format backed by its specialist
-    /// model; a language the selected model cannot handle uses the first catalog model that can.
-    static func resolvedVariant(_ selected: String, language: String) -> String {
+    /// The spoken language picks the model. Hinglish and Hindi with English are backed by their specialist
+    /// models (Hindi alone uses Tara too); a language the selected model cannot handle uses the first
+    /// catalog model that can.
+    static func resolvedVariant(_ selected: String, language: String, tarasAvailable: Bool = tarasAvailable) -> String {
         if language == hinglishLanguage { return AIModel.hinglishVariant }
+        if language == hindiEnglishLanguage { return tarasAvailable ? AIModel.taraVariant : AIModel.hinglishVariant }
+        if language == "hi", tarasAvailable { return AIModel.taraVariant }
         guard let model = AIModel.availableModels.first(where: { $0.variant == selected }),
               !model.supports(language: language) else { return selected }
         return AIModel.availableModels.first { !$0.isSpecialized && $0.supports(language: language) }?.variant ?? selected
@@ -100,6 +106,7 @@ enum ModelSelection {
         switch code {
         case "auto": return "Detect automatically"
         case hinglishLanguage: return "Hinglish (Latin script)"
+        case hindiEnglishLanguage: return "Hindi and English"
         case "mixed": return "Hindi, Gujarati and English (experimental)"
         default: return GeneralSettingsTab.whisperLanguages.first { $0.code == code }?.name ?? code
         }

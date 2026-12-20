@@ -158,12 +158,11 @@ final class ModelDownloadService: ObservableObject {
             } else {
                 ModelStorage.ensureWhisperKitModelsDir()
                 if let model = AIModel.availableModels.first(where: { $0.variant == variant }),
-                   let repository = model.downloadRepository, let revision = model.downloadRevision,
-                   let folder = model.downloadFolder {
+                   let repository = model.downloadRepository, let revision = model.downloadRevision {
                     let hub = HubApiWrapper(downloadBase: ModelStorage.whisperKitBase)
                     _ = try await hub.snapshot(
                         from: .init(id: repository), revision: revision,
-                        matching: ["\(folder)/*"],
+                        matching: [model.downloadFolder.map { "\($0)/*" } ?? "*"],
                         progressHandler: { progress($0.fractionCompleted) })
                 } else {
                     _ = try await WhisperKit.download(variant: variant, downloadBase: ModelStorage.whisperKitBase,
@@ -221,7 +220,8 @@ final class ModelDownloadService: ObservableObject {
                     Task { @MainActor in self.report(value, variant: variant, id: id) }
                 }
                 try Task.checkCancellation()
-                if AIModel.engineKind(for: variant) == .whisper {
+                // Tara downloads its own tokenizer with the model.
+                if AIModel.engineKind(for: variant) == .whisper, variant != AIModel.taraVariant {
                     report(1, variant: variant, id: id)
                     try await ensureTokenizer(for: variant)
                 }
@@ -296,11 +296,11 @@ final class ModelDownloadService: ObservableObject {
                 return "Deleted Cohere model cache"
             } catch { return error.localizedDescription }
         }
-        if variant == AIModel.hinglishVariant {
+        if AIModel.availableModels.first(where: { $0.variant == variant })?.downloadRepository != nil {
             let path = ModelStorage.transcriptionModelDirectory(for: variant)
             do {
                 if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
-                return "Deleted Hinglish model cache"
+                return "Deleted \(variant) model cache"
             } catch { return error.localizedDescription }
         }
         let report = ModelCachePathResolver.removeVariantDirectories(for: variant,

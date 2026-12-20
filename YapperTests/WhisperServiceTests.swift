@@ -136,14 +136,26 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertTrue(turbo.supports(language: "hi"))
         XCTAssertTrue(turbo.supports(language: "mixed"))
         XCTAssertEqual(ModelStorage.whisperVariant(for: turbo.variant)?.description, "large-v3")
-        XCTAssertEqual(AIModel.availableModels.count, 4)
+        XCTAssertEqual(AIModel.availableModels.count, 5)
+        let tara = try XCTUnwrap(AIModel.availableModels.first { $0.variant == AIModel.taraVariant })
+        XCTAssertTrue(tara.supports(language: ModelSelection.hindiEnglishLanguage))
+        XCTAssertTrue(tara.supports(language: "hi"))
+        XCTAssertFalse(tara.supports(language: "en"))
+        XCTAssertFalse(tara.usesPreferredWords)
+        XCTAssertEqual(tara.minimumRAMGB, 16)
+        XCTAssertEqual(tara.languageCode, ModelSelection.hindiEnglishLanguage)
+        XCTAssertEqual(ModelStorage.whisperVariant(for: tara.variant)?.description, "large-v3")
+        XCTAssertEqual(ModelStorage.tokenizerDirectory(for: tara.variant), ModelStorage.transcriptionModelDirectory(for: tara.variant))
+        XCTAssertTrue(ModelStorage.transcriptionModelDirectory(for: tara.variant).path.hasSuffix("models/jatsharma/whisper-hinglish-tara-coreml"))
+        XCTAssertTrue(ModelStorage.transcriptionModelDirectory(for: AIModel.hinglishVariant).path
+            .hasSuffix("models/shrimalmadhur/whisperkit-hinglish/Oriserve_Whisper-Hindi2Hinglish-Apex"))
         XCTAssertFalse(AIModel.availableModels.contains { $0.variant == "openai_whisper-large-v3" })
         let parakeet = try XCTUnwrap(AIModel.availableModels.first { $0.variant == ParakeetCatalog.ultraVariant })
         XCTAssertEqual(ParakeetCatalog.version(for: parakeet.variant), .ultra)
         XCTAssertTrue(parakeet.supports(language: "fr"))
         XCTAssertFalse(parakeet.supports(language: "gu"))
         XCTAssertThrowsError(try TranscriptionManager.validate(variant: parakeet.variant, language: "zh"))
-        let cohere = try XCTUnwrap(AIModel.availableModels.first { $0.variant == CohereCatalog.nanoVariant })
+        let cohere = try XCTUnwrap(AIModel.availableModels.first { $0.variant == CohereCatalog.variant })
         XCTAssertEqual(cohere.engine, .cohere)
         XCTAssertTrue(cohere.supports(language: "ja"))
         XCTAssertFalse(cohere.supports(language: "hi"))
@@ -304,6 +316,40 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertFalse(missing)
     }
 
+    func testTaraPromptGetsTheMixedCodeTokenAfterHindi() {
+        let (sot, en, hi, zh, mixed, task, noTimestamps, previous) = (50258, 50259, 50276, 50260, 51866, 50360, 50364, 50362)
+        func rewrite(_ prompt: [Int], mixedCode: Int? = mixed) -> [Int] {
+            MixedCodeDecoder.mixedCodePrompt(prompt, startOfTranscript: sot, english: en, hindi: hi, mixedCode: mixedCode)
+        }
+        XCTAssertEqual(rewrite([sot, hi, task, noTimestamps]), [sot, hi, mixed, task, noTimestamps])
+        XCTAssertEqual(rewrite([sot, zh, task, noTimestamps]), [sot, hi, mixed, task, noTimestamps])
+        XCTAssertEqual(rewrite([previous, 220, 330, sot, hi, task]), [previous, 220, 330, sot, hi, mixed, task])
+        XCTAssertEqual(rewrite([sot, en, task, noTimestamps]), [sot, en, task, noTimestamps])
+        XCTAssertEqual(rewrite([sot, hi, mixed, task]), [sot, hi, mixed, task])
+        XCTAssertEqual(rewrite([sot, hi, task], mixedCode: nil), [sot, hi, task])
+        let options = WhisperService.taraDecodingOptions()
+        XCTAssertEqual(options.language, "hi")
+        XCTAssertFalse(options.detectLanguage)
+        XCTAssertNil(options.logProbThreshold)
+        XCTAssertNil(options.firstTokenLogProbThreshold)
+        XCTAssertNil(options.noSpeechThreshold)
+        XCTAssertEqual(options.temperatureFallbackCount, 2)
+    }
+
+    func testTaraDictationPiecesAreAtMost18SecondsAndCutAtTheQuietestPause() {
+        let rate = 16000
+        var audio = (0..<(40 * rate)).map { 0.3 * sin(Float($0) * 0.1) }
+        for index in (14 * rate)..<(14 * rate + rate / 5) { audio[index] = 0 }
+        let pieces = WhisperService.dictationPieces(audio)
+        XCTAssertEqual(pieces.first?.lowerBound, 0)
+        XCTAssertEqual(pieces.last?.upperBound, audio.count)
+        XCTAssertTrue(zip(pieces, pieces.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
+        XCTAssertTrue(pieces.allSatisfy { $0.count <= 18 * rate })
+        XCTAssertEqual(Double(pieces[0].upperBound) / Double(rate), 14.05, accuracy: 0.1)
+        XCTAssertEqual(WhisperService.dictationPieces(Array(audio.prefix(17 * rate))), [0..<(17 * rate)])
+        XCTAssertTrue(WhisperService.dictationPieces([]).isEmpty)
+    }
+
     func testDictationPunctuationIsConservativeAndOptional() {
         for (original, expected) in ["hello.": "hello", "42.": "42", "3.14.": "3.14",
             "me@example.com.": "me@example.com", "https://example.com/path.": "https://example.com/path",
@@ -378,10 +424,16 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "auto"), ultra)
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "fr"), ultra)
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "hinglish"), AIModel.hinglishVariant)
-        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "hi"), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "hi", tarasAvailable: false), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "hi", tarasAvailable: true), AIModel.taraVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: ModelSelection.hindiEnglishLanguage, tarasAvailable: true),
+            AIModel.taraVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: ModelSelection.hindiEnglishLanguage, tarasAvailable: false),
+            AIModel.hinglishVariant)
+        XCTAssertEqual(ModelSelection.languageName(for: ModelSelection.hindiEnglishLanguage), "Hindi and English")
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "mixed"), "openai_whisper-large-v3-v20240930_turbo")
-        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "ja"), CohereCatalog.nanoVariant)
-        XCTAssertEqual(ModelSelection.resolvedVariant(CohereCatalog.nanoVariant, language: "fr"), CohereCatalog.nanoVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "ja"), CohereCatalog.variant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(CohereCatalog.variant, language: "fr"), CohereCatalog.variant)
         XCTAssertEqual(ModelSelection.resolvedVariant(ModelSelection.none, language: "en"), ModelSelection.none)
     }
 

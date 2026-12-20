@@ -27,7 +27,7 @@ struct MiniRecorderView: View {
         var orderedCodes: [String] = []
         let candidateCodes = [transcriptionLanguage] + recentLanguageCodes + quickLanguageDefaults
 
-        for code in candidateCodes where code != "auto" && code != "hinglish" && code != "en" {
+        for code in candidateCodes where !["auto", "hinglish", "en", ModelSelection.hindiEnglishLanguage].contains(code) {
             guard !orderedCodes.contains(code) else { continue }
             guard GeneralSettingsTab.whisperLanguages.contains(where: { $0.code == code }) else {
                 continue
@@ -106,6 +106,7 @@ struct MiniRecorderView: View {
     private var currentLanguageShort: String {
         if transcriptionLanguage == "auto" { return "Auto" }
         if transcriptionLanguage == "hinglish" { return "Hinglish" }
+        if transcriptionLanguage == ModelSelection.hindiEnglishLanguage { return "Hindi+En" }
         return transcriptionLanguage.uppercased()
     }
 
@@ -137,6 +138,11 @@ struct MiniRecorderView: View {
     private var languageControl: some View {
         Menu {
             Button(ModelSelection.languageName(for: "en")) { setLanguage("en") }
+            if ModelSelection.tarasAvailable {
+                Button(ModelSelection.languageName(for: ModelSelection.hindiEnglishLanguage)) {
+                    setLanguage(ModelSelection.hindiEnglishLanguage)
+                }
+            }
             Button(ModelSelection.languageName(for: "hinglish")) { setLanguage("hinglish") }
             Button(ModelSelection.languageName(for: "auto")) { setLanguage("auto") }
             if !quickLanguageCodes.isEmpty {
@@ -555,11 +561,11 @@ struct MiniRecorderView: View {
     private var modelSelectionMenu: some View {
         ForEach(AIModel.availableModels) { model in
             Button {
-                if model.isHinglish {
-                    transcriptionLanguage = ModelSelection.hinglishLanguage
+                if let code = model.languageCode {
+                    transcriptionLanguage = code
                 } else {
                     selectedModel = model.variant
-                    if transcriptionLanguage == ModelSelection.hinglishLanguage {
+                    if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {
                         transcriptionLanguage = "auto"
                     }
                 }

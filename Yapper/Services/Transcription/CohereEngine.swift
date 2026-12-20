@@ -3,15 +3,15 @@ import FluidAudio
 import Foundation
 
 enum CohereCatalog {
-    static let nanoVariant = "cohere-transcribe-2.0-nano"
-    static let model = CohereAsrConfig.Model.transcribe2Nano
+    static let variant = "cohere-transcribe-2.0"
+    static let model = CohereAsrConfig.Model.transcribe2
     static let languages = Set(CohereAsrConfig.Language.allCases.map(\.rawValue))
-    /// The INT8 encoder, decoder, vocabulary and word timestamp heads `CoherePipeline` loads for 2.0 Nano.
+    /// The FP16 encoder, decoder, vocabulary and word timestamp heads `CoherePipeline` loads for 2.0.
     static let requiredFiles = ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps
 }
 
-/// Cohere Transcribe 2.0 Nano through FluidAudio: the most accurate English model Yapper offers,
-/// with 13 more languages. It takes no word list, so preferred words do not steer it.
+/// Cohere Transcribe 2.0 through FluidAudio: the most accurate English model Yapper offers, with 13
+/// more languages. It ships in FP16 only (INT8 breaks it) and takes no word list.
 @MainActor
 @Observable
 final class CohereEngine: SpeechToTextEngine {

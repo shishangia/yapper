@@ -22,7 +22,7 @@ final class EnglishModelSmokeTests: XCTestCase {
         defaults.set(wordList.split(separator: ",").joined(separator: "\n"), forKey: DictationPreferences.preferredWordsKey)
         defer { defaults.set(savedWords, forKey: DictationPreferences.preferredWordsKey) }
         let variants = environment["YAPPER_SMOKE_VARIANT"].map { [$0] }
-            ?? [ParakeetCatalog.ultraVariant, CohereCatalog.nanoVariant]
+            ?? [ParakeetCatalog.ultraVariant, CohereCatalog.variant]
         for variant in variants {
             try await ModelDownloadService.shared.downloadAndWait(variant: variant) { _ in }
             XCTAssertTrue(ModelStorage.transcriptionModelReady(variant), variant)

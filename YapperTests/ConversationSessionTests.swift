@@ -48,7 +48,7 @@ final class ConversationSessionTests: XCTestCase {
         first.selectLanguage("zh")
         let reopened = ConversationSession(history: HistoryService(defaults: defaults), defaults: defaults)
         XCTAssertEqual(reopened.language, "zh")
-        XCTAssertEqual(reopened.selectedModel, CohereCatalog.nanoVariant)
+        XCTAssertEqual(reopened.selectedModel, CohereCatalog.variant)
     }
 
     func testSessionOutlivesItsViewsAndSavesOnce() async throws {

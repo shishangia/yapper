@@ -13,15 +13,22 @@ enum ModelStorage {
     static let hinglishRepository = "shrimalmadhur/whisperkit-hinglish"
     static let hinglishRevision = "918fdea849d10e21ad2eff86d255e337afe2b1dc"
     static let hinglishFolder = "Oriserve_Whisper-Hindi2Hinglish-Apex"
+    /// Trelis Tara converted to Core ML for WhisperKit (Apache-2.0), files at the repository root.
+    static let taraRepository = "jatsharma/whisper-hinglish-tara-coreml"
+    static let taraRevision = "a06cad171a0d761b4519d5b5f895a5fac3ca6291"
 
     static func whisperVariant(for variant: String) -> ModelVariant? {
-        if variant == AIModel.hinglishVariant || variant.contains("large-v3-v20240930") { return .largev3 }
+        if variant == AIModel.hinglishVariant || variant == AIModel.taraVariant || variant.contains("large-v3-v20240930") {
+            return .largev3
+        }
         let name = variant.replacingOccurrences(of: "openai_whisper-", with: "")
             .replacingOccurrences(of: "_turbo", with: "")
         return ModelVariant.allCases.first { $0.description == name }
     }
 
     static func tokenizerDirectory(for variant: String) -> URL? {
+        // Tara's own tokenizer adds `<|mixedcode|>`, which the stock Large v3 tokenizer lacks.
+        if variant == AIModel.taraVariant { return transcriptionModelDirectory(for: variant) }
         guard let model = whisperVariant(for: variant) else { return nil }
         return whisperKitBase.appendingPathComponent("models/openai/whisper-\(model.description)")
     }
@@ -43,10 +50,10 @@ enum ModelStorage {
     }
 
     static func transcriptionModelDirectory(for variant: String) -> URL {
-        if variant == AIModel.hinglishVariant {
-            let hub = HubApiWrapper(downloadBase: whisperKitBase)
-            return hub.localRepoLocation(.init(id: hinglishRepository))
-                .appendingPathComponent(hinglishFolder, isDirectory: true)
+        if let model = AIModel.availableModels.first(where: { $0.variant == variant }),
+           let repository = model.downloadRepository {
+            let repo = HubApiWrapper(downloadBase: whisperKitBase).localRepoLocation(.init(id: repository))
+            return model.downloadFolder.map { repo.appendingPathComponent($0, isDirectory: true) } ?? repo
         }
         return whisperKitModelsDir.appendingPathComponent(variant, isDirectory: true)
     }

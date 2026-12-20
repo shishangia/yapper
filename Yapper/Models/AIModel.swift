@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AIModel: Identifiable, Equatable {
     static let hinglishVariant = "oriserve_whisper-hindi2hinglish-apex"
+    static let taraVariant = "trelis_whisper-hinglish-tara"
 
     var id: String { variant }
     let name: String
@@ -33,6 +34,7 @@ struct AIModel: Identifiable, Equatable {
 
     var languageSupportLabel: String {
         if isHinglish { return "Hindi + English · Latin script" }
+        if isTara { return "Hindi + English · Devanagari and Latin" }
         if isEnglishOnly { return "English-only" }
         switch engine {
         case .parakeet: return "English + 24 European languages"
@@ -42,19 +44,29 @@ struct AIModel: Identifiable, Equatable {
     }
 
     var isHinglish: Bool { variant == Self.hinglishVariant }
+    var isTara: Bool { variant == Self.taraVariant }
+
+    /// The spoken-language choice that a specialist model serves; choosing the model sets it.
+    var languageCode: String? {
+        if isHinglish { return ModelSelection.hinglishLanguage }
+        if isTara { return ModelSelection.hindiEnglishLanguage }
+        return nil
+    }
 
     var isEnglishOnly: Bool {
         englishOnlyOverride ?? variant.hasSuffix(".en")
     }
 
-    /// Whisper takes preferred words as a prompt and v3-family Parakeet as a decode-time word list.
-    var usesPreferredWords: Bool { engine != .cohere }
+    /// Whisper takes preferred words as a prompt and Parakeet checks them against the audio. Tara skips
+    /// the prompt: on its full Large v3 decoder the prompt dropped text in long dictations.
+    var usesPreferredWords: Bool { engine != .cohere && !isTara }
 
     private static let parakeetLanguages: Set<String> = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu",
         "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"]
 
     func supports(language: String) -> Bool {
         if isHinglish { return ["auto", "en", "hi", "hinglish", "mr", "mixed"].contains(language) }
+        if isTara { return [ModelSelection.hindiEnglishLanguage, "hi"].contains(language) }
         if language == "auto" { return true }
         if isEnglishOnly { return language == "en" }
         switch engine {
@@ -81,15 +93,15 @@ struct AIModel: Identifiable, Equatable {
             engine: .parakeet
         ),
         AIModel(
-            name: "Cohere Transcribe 2.0 Nano",
-            variant: CohereCatalog.nanoVariant,
+            name: "Cohere Transcribe 2.0",
+            variant: CohereCatalog.variant,
             details: "The most accurate English on benchmarks, plus 13 more languages. It cannot use your preferred words.",
-            size: "0.6 GB",
-            speed: 8.8,
-            accuracy: 9.6,
-            englishWER: 5.77,
-            expectedSizeBytes: 580_000_000,
-            minimumRAMGB: 8,
+            size: "4.3 GB",
+            speed: 7.5,
+            accuracy: 9.8,
+            englishWER: 4.97,
+            expectedSizeBytes: 4_000_000_000,
+            minimumRAMGB: 16,
             engine: .cohere
         ),
         AIModel(
@@ -102,6 +114,20 @@ struct AIModel: Identifiable, Equatable {
             englishWER: 8.75,
             expectedSizeBytes: 1_500_000_000,
             minimumRAMGB: 8
+        ),
+        AIModel(
+            name: "Hindi and English (Tara)",
+            variant: taraVariant,
+            details: "The most accurate for mixed Hindi and English: Hindi in Devanagari, English in Latin, without punctuation. Slower than Hinglish Turbo.",
+            size: "3.1 GB",
+            speed: 5.0,
+            accuracy: 9.3,
+            englishWER: nil,
+            expectedSizeBytes: 3_000_000_000,
+            minimumRAMGB: 16,
+            isSpecialized: true,
+            downloadRepository: ModelStorage.taraRepository,
+            downloadRevision: ModelStorage.taraRevision
         ),
         AIModel(
             name: "Whisper Hinglish Turbo",
