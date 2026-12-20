@@ -23,16 +23,10 @@ struct ModelRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 16) {
-                    modelSummary
-                    Spacer(minLength: 12)
-                    actions.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    modelSummary
-                    actions
-                }
+            // The description wraps beside the actions, so every card keeps the same layout and full width.
+            HStack(alignment: .top, spacing: 16) {
+                modelSummary.frame(maxWidth: .infinity, alignment: .leading)
+                actions.fixedSize()
             }
 
             HStack(spacing: 24) {
