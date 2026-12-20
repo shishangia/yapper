@@ -27,15 +27,19 @@ enum ModelSelection {
     static var tarasAvailable: Bool { DeviceCapability.current.ramGB >= 16 }
 
     /// The spoken language picks the model. Hinglish and Hindi with English are backed by their specialist
-    /// models (Hindi alone uses Tara too); a language the selected model cannot handle uses the first
-    /// catalog model that can.
+    /// models (Hindi alone uses Tara too). A language the selected model cannot handle goes to Parakeet Ultra
+    /// for European languages and Whisper Turbo for the rest; automatic detection goes to Turbo.
     static func resolvedVariant(_ selected: String, language: String, tarasAvailable: Bool = tarasAvailable) -> String {
         if language == hinglishLanguage { return AIModel.hinglishVariant }
         if language == hindiEnglishLanguage { return tarasAvailable ? AIModel.taraVariant : AIModel.hinglishVariant }
         if language == "hi", tarasAvailable { return AIModel.taraVariant }
         guard let model = AIModel.availableModels.first(where: { $0.variant == selected }),
               !model.supports(language: language) else { return selected }
-        return AIModel.availableModels.first { !$0.isSpecialized && $0.supports(language: language) }?.variant ?? selected
+        let turbo = "openai_whisper-large-v3-v20240930_turbo"
+        let fallbacks = language == "auto" ? [turbo] : [ParakeetCatalog.ultraVariant, turbo]
+        return fallbacks.first { variant in
+            AIModel.availableModels.first { $0.variant == variant }?.supports(language: language) == true
+        } ?? selected
     }
 
     /// Existing explicit language choices remain untouched by registered defaults.

@@ -48,7 +48,7 @@ final class ConversationSessionTests: XCTestCase {
         first.selectLanguage("zh")
         let reopened = ConversationSession(history: HistoryService(defaults: defaults), defaults: defaults)
         XCTAssertEqual(reopened.language, "zh")
-        XCTAssertEqual(reopened.selectedModel, CohereCatalog.variant)
+        XCTAssertEqual(reopened.selectedModel, "openai_whisper-large-v3-v20240930_turbo")
     }
 
     func testSessionOutlivesItsViewsAndSavesOnce() async throws {

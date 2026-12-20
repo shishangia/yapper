@@ -273,6 +273,9 @@ class WhisperService {
         do {
             let tara = currentModelVariant == AIModel.taraVariant
             var options = decodingOptions(for: language)
+            // Whisper reads long recordings in voice-activity pieces: on one 26 minute file Turbo dropped 8% of
+            // the words, and with chunking it kept a 9.6 minute dictation whole (2026-12-17). Tara is cut below.
+            if !tara { options.chunkingStrategy = .vad }
             // Tara has the full Large v3 decoder, where the word-list prompt dropped text in long dictations.
             if !tara, !preferredWords.isEmpty, let tokenizer = pipe.tokenizer {
                 options.promptTokens = Array(tokenizer.encode(text: preferredWords.joined(separator: ", ")).prefix(192))

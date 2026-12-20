@@ -67,8 +67,8 @@ struct AIModel: Identifiable, Equatable {
     func supports(language: String) -> Bool {
         if isHinglish { return ["auto", "en", "hi", "hinglish", "mr", "mixed"].contains(language) }
         if isTara { return [ModelSelection.hindiEnglishLanguage, "hi"].contains(language) }
-        if language == "auto" { return true }
         if isEnglishOnly { return language == "en" }
+        if language == "auto" { return true }
         switch engine {
         case .parakeet: return Self.parakeetLanguages.contains(language)
         case .cohere: return CohereCatalog.languages.contains(language)
@@ -76,21 +76,22 @@ struct AIModel: Identifiable, Equatable {
         }
     }
 
-    /// English models first, in the order of their English accuracy; Hindi-English last.
-    /// `englishWER` is the average English word error rate on the Hugging Face Open ASR
-    /// Leaderboard (v1.20.0, 2026-12-18); lower is better.
+    /// English models first, Hindi-English last. `englishWER` is the word error rate on 150 English
+    /// FLEURS clips, measured on an M4 Pro on 2026-12-20 (Whisper fed in pieces); lower is better.
+    /// The order matches the Hugging Face Open ASR Leaderboard.
     static let availableModels: [AIModel] = [
         AIModel(
-            name: "Parakeet Ultra",
-            variant: ParakeetCatalog.ultraVariant,
-            details: "The fastest and the default for English. It learns your preferred words and also covers 24 European languages.",
-            size: "0.7 GB",
-            speed: 9.8,
-            accuracy: 9.3,
-            englishWER: 6.56,
-            expectedSizeBytes: 600_000_000,
+            name: "Parakeet TDT v2",
+            variant: ParakeetCatalog.v2Variant,
+            details: "The default for English: the fastest, and it learns your preferred words. English only.",
+            size: "0.6 GB",
+            speed: 9.9,
+            accuracy: 9.5,
+            englishWER: 5.30,
+            expectedSizeBytes: 460_000_000,
             minimumRAMGB: 4,
-            engine: .parakeet
+            engine: .parakeet,
+            englishOnlyOverride: true
         ),
         AIModel(
             name: "Cohere Transcribe 2.0",
@@ -99,10 +100,22 @@ struct AIModel: Identifiable, Equatable {
             size: "4.3 GB",
             speed: 7.5,
             accuracy: 9.8,
-            englishWER: 4.97,
+            englishWER: 4.99,
             expectedSizeBytes: 4_000_000_000,
             minimumRAMGB: 16,
             engine: .cohere
+        ),
+        AIModel(
+            name: "Parakeet Ultra",
+            variant: ParakeetCatalog.ultraVariant,
+            details: "For 24 European languages besides English, and fast. It learns your preferred words in English.",
+            size: "0.7 GB",
+            speed: 9.8,
+            accuracy: 9.3,
+            englishWER: 5.94,
+            expectedSizeBytes: 600_000_000,
+            minimumRAMGB: 4,
+            engine: .parakeet
         ),
         AIModel(
             name: "Whisper Large v3 Turbo",
@@ -110,8 +123,8 @@ struct AIModel: Identifiable, Equatable {
             details: "For other languages and automatic language detection, about 100 in all.",
             size: "1.6 GB",
             speed: 7.0,
-            accuracy: 8.8,
-            englishWER: 8.75,
+            accuracy: 9.2,
+            englishWER: 5.40,
             expectedSizeBytes: 1_500_000_000,
             minimumRAMGB: 8
         ),
@@ -156,18 +169,18 @@ struct AIModel: Identifiable, Equatable {
         "openai_whisper-tiny": "openai_whisper-large-v3-v20240930_turbo",
         "openai_whisper-large-v3": "openai_whisper-large-v3-v20240930_turbo",
         ParakeetCatalog.v3Variant: ParakeetCatalog.ultraVariant,
-        ParakeetCatalog.v2Variant: ParakeetCatalog.ultraVariant,
-        ParakeetCatalog.ctc110mVariant: ParakeetCatalog.ultraVariant,
+        ParakeetCatalog.ctc110mVariant: ParakeetCatalog.v2Variant,
     ]
 
     /// Returns true when the saved selection moved. The full Whisper Large v3 dropped text on long
-    /// dictations with the preferred-words prompt (2026-12-17), so English speakers on it move to the
-    /// English default and everyone else to Turbo.
+    /// dictations with the preferred-words prompt (2026-12-17), and Parakeet v3 trails Ultra and v2, so
+    /// English speakers on either move to the English default; others go to Turbo or Ultra.
     @discardableResult
     static func migrateRemovedSelection(_ defaults: UserDefaults = .standard) -> Bool {
         guard let selected = defaults.string(forKey: ModelSelection.defaultsKey),
               var replacement = removedVariantReplacements[selected] else { return false }
-        if selected == "openai_whisper-large-v3", defaults.string(forKey: "transcriptionLanguage") == "en" {
+        if ["openai_whisper-large-v3", ParakeetCatalog.v3Variant].contains(selected),
+           defaults.string(forKey: "transcriptionLanguage") == "en" {
             replacement = recommendedModel().variant
         }
         defaults.set(replacement, forKey: ModelSelection.defaultsKey)
@@ -188,7 +201,7 @@ struct AIModel: Identifiable, Equatable {
             ModelStorage.tokenizerDirectory(for: $0.variant)?.lastPathComponent
         })
         let parakeet = base.appendingPathComponent("FluidAudio/Models", isDirectory: true)
-        let removedParakeet = Set([AsrModelVersion.v3, .v2, .tdtCtc110m].map {
+        let removedParakeet = Set([AsrModelVersion.v3, .tdtCtc110m].map {
             AsrModels.defaultCacheDirectory(for: $0).lastPathComponent
         })
         // FluidAudio 0.18 loads the speaker model from `monolithic/v2/`; the bundles beside it are the old export.

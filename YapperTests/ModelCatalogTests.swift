@@ -12,8 +12,8 @@ final class ModelCatalogTests: XCTestCase {
             "openai_whisper-tiny": "openai_whisper-large-v3-v20240930_turbo",
             "openai_whisper-large-v3": "openai_whisper-large-v3-v20240930_turbo",
             "parakeet-tdt-0.6b-v3": ParakeetCatalog.ultraVariant,
-            "parakeet-tdt-0.6b-v2": ParakeetCatalog.ultraVariant,
-            "parakeet-tdt-ctc-110m": ParakeetCatalog.ultraVariant,
+            "parakeet-tdt-0.6b-v2": ParakeetCatalog.v2Variant,
+            "parakeet-tdt-ctc-110m": ParakeetCatalog.v2Variant,
             "openai_whisper-large-v3-v20240930_turbo": "openai_whisper-large-v3-v20240930_turbo",
         ]
         for (old, new) in expected {
@@ -21,11 +21,13 @@ final class ModelCatalogTests: XCTestCase {
             XCTAssertEqual(AIModel.migrateRemovedSelection(defaults), old != new)
             XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), new)
         }
-        // English speakers on the full Large v3 move to the English default instead.
+        // English speakers on the full Large v3 or Parakeet v3 move to the English default instead.
         defaults.set("en", forKey: "transcriptionLanguage")
-        defaults.set("openai_whisper-large-v3", forKey: ModelSelection.defaultsKey)
-        AIModel.migrateRemovedSelection(defaults)
-        XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), ParakeetCatalog.ultraVariant)
+        for old in ["openai_whisper-large-v3", ParakeetCatalog.v3Variant] {
+            defaults.set(old, forKey: ModelSelection.defaultsKey)
+            AIModel.migrateRemovedSelection(defaults)
+            XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), ParakeetCatalog.v2Variant)
+        }
         XCTAssertTrue(AIModel.removedVariantReplacements.values.allSatisfy { variant in
             AIModel.availableModels.contains { $0.variant == variant }
         })
@@ -52,8 +54,7 @@ final class ModelCatalogTests: XCTestCase {
         }
         let unused = Set(AIModel.unusedModelFolders(base: base).map { $0.lastPathComponent })
         XCTAssertEqual(unused, ["openai_whisper-large-v3", "openai_whisper-large-v3_turbo", "whisper-tiny",
-            AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent,
-            AsrModels.defaultCacheDirectory(for: .v2).lastPathComponent, "Nemotron3Diarizer_fast128.mlmodelc"])
+            AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent, "Nemotron3Diarizer_fast128.mlmodelc"])
     }
 
     func testLanguageNamesAreSharedAcrossScreens() {

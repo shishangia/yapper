@@ -136,7 +136,14 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertTrue(turbo.supports(language: "hi"))
         XCTAssertTrue(turbo.supports(language: "mixed"))
         XCTAssertEqual(ModelStorage.whisperVariant(for: turbo.variant)?.description, "large-v3")
-        XCTAssertEqual(AIModel.availableModels.count, 5)
+        XCTAssertEqual(AIModel.availableModels.count, 6)
+        let v2 = try XCTUnwrap(AIModel.availableModels.first { $0.variant == ParakeetCatalog.v2Variant })
+        XCTAssertTrue(v2.isEnglishOnly)
+        XCTAssertTrue(v2.supports(language: "en"))
+        XCTAssertFalse(v2.supports(language: "auto"))
+        XCTAssertFalse(v2.supports(language: "fr"))
+        XCTAssertTrue(v2.usesPreferredWords)
+        XCTAssertEqual(ParakeetCatalog.version(for: v2.variant), .v2)
         let tara = try XCTUnwrap(AIModel.availableModels.first { $0.variant == AIModel.taraVariant })
         XCTAssertTrue(tara.supports(language: ModelSelection.hindiEnglishLanguage))
         XCTAssertTrue(tara.supports(language: "hi"))
@@ -392,7 +399,7 @@ final class WhisperServiceTests: XCTestCase {
         let (fresh, freshSuite) = try profile([:])
         defer { fresh.removePersistentDomain(forName: freshSuite) }
         XCTAssertEqual(fresh.string(forKey: "transcriptionLanguage"), "en")
-        XCTAssertEqual(ModelSelection.selectedVariant(fresh), ParakeetCatalog.ultraVariant)
+        XCTAssertEqual(ModelSelection.selectedVariant(fresh), ParakeetCatalog.v2Variant)
         XCTAssertTrue(fresh.bool(forKey: "enableAutoEdit"))
         XCTAssertNil(fresh.persistentDomain(forName: freshSuite)?["transcriptionLanguage"])
         // Finishing onboarding after the first launch must not turn a fresh install into an upgrader.
@@ -422,7 +429,12 @@ final class WhisperServiceTests: XCTestCase {
 
     func testSpokenLanguagePicksAModelThatSupportsIt() {
         let ultra = ParakeetCatalog.ultraVariant
-        XCTAssertEqual(AIModel.recommendedModel().variant, ultra)
+        let v2 = ParakeetCatalog.v2Variant
+        XCTAssertEqual(AIModel.recommendedModel().variant, v2)
+        XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "en"), v2)
+        XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "auto"), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "fr"), ultra)
+        XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "zh"), "openai_whisper-large-v3-v20240930_turbo")
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "en"), ultra)
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "auto"), ultra)
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "fr"), ultra)
@@ -435,7 +447,7 @@ final class WhisperServiceTests: XCTestCase {
             AIModel.hinglishVariant)
         XCTAssertEqual(ModelSelection.languageName(for: ModelSelection.hindiEnglishLanguage), "Hindi and English")
         XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "mixed"), "openai_whisper-large-v3-v20240930_turbo")
-        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "ja"), CohereCatalog.variant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "ja"), "openai_whisper-large-v3-v20240930_turbo")
         XCTAssertEqual(ModelSelection.resolvedVariant(CohereCatalog.variant, language: "fr"), CohereCatalog.variant)
         XCTAssertEqual(ModelSelection.resolvedVariant(ModelSelection.none, language: "en"), ModelSelection.none)
     }
