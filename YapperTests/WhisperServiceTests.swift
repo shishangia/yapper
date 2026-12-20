@@ -333,7 +333,10 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertNil(options.logProbThreshold)
         XCTAssertNil(options.firstTokenLogProbThreshold)
         XCTAssertNil(options.noSpeechThreshold)
-        XCTAssertEqual(options.temperatureFallbackCount, 2)
+        XCTAssertNil(options.compressionRatioThreshold)
+        XCTAssertEqual(options.temperatureFallbackCount, 0)
+        XCTAssertEqual(WhisperService.taraLanguage("en"), "en")
+        for detected in ["hi", "ur", "zh", "mr"] { XCTAssertEqual(WhisperService.taraLanguage(detected), "hi") }
     }
 
     func testTaraDictationPiecesAreAtMost18SecondsAndCutAtTheQuietestPause() {
