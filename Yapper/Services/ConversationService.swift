@@ -35,7 +35,7 @@ final class LocalConversationProcessor: ConversationProcessing {
 
     static func transcriptionModelsReady(variant: String) -> Bool {
         ModelStorage.transcriptionModelReady(variant)
-            && (AIModel.engineKind(for: variant) == .parakeet || speechModelReady)
+            && (AIModel.engineKind(for: variant) != .whisper || speechModelReady)
     }
 
     static var speakerModelsReady: Bool {

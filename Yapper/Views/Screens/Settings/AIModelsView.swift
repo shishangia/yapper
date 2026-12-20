@@ -13,10 +13,8 @@ struct AIModelsView: View {
         return AIModel.availableModels.first { $0.variant == variant }
     }
 
-    /// Hinglish first, then the general models in catalog order.
-    private var models: [AIModel] {
-        AIModel.availableModels.filter(\.isHinglish) + AIModel.availableModels.filter { !$0.isHinglish }
-    }
+    /// Catalog order: English models by accuracy, Hinglish last.
+    private var models: [AIModel] { AIModel.availableModels }
 
     @State private var unusedFolders: [URL] = []
     @State private var unusedBytes: Int64 = 0
@@ -68,7 +66,7 @@ struct AIModelsView: View {
             Divider()
 
             Label {
-                Text("One selection for dictation, microphone conversations, and imported files. Changes apply to the next recording. Speaker detection uses a separate local model.")
+                Text("Used for dictation, microphone conversations, and imported files in your spoken language. Hinglish, and languages this model cannot handle, switch to a model that can. Changes apply to the next recording. Speaker detection uses a separate local model.")
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "person.2")

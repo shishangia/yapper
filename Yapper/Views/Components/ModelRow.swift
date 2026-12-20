@@ -212,10 +212,10 @@ struct ModelRow: View {
 
     private func loadAndSelectModel() {
         if model.isHinglish {
-            transcriptionLanguage = ModelSelection.defaultLanguage
+            transcriptionLanguage = ModelSelection.hinglishLanguage
         } else {
             selectedModel = model.variant
-            if transcriptionLanguage == ModelSelection.defaultLanguage { transcriptionLanguage = "auto" }
+            if transcriptionLanguage == ModelSelection.hinglishLanguage { transcriptionLanguage = "auto" }
         }
         transcription.warmSelectedModel()
     }

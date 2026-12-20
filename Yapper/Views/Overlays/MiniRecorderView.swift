@@ -17,7 +17,7 @@ struct MiniRecorderView: View {
     @AppStorage("recordingMode") private var recordingMode: Int = 0
     @AppStorage("transcriptionLanguage") private var transcriptionLanguage: String = ModelSelection.defaultLanguage
     @AppStorage("recentTranscriptionLanguages") private var recentLanguagesString: String = ""
-    private let quickLanguageDefaults = ["hinglish", "en", "es", "fr", "de", "hi", "pt", "ja", "zh"]
+    private let quickLanguageDefaults = ["en", "es", "fr", "de", "hi", "pt", "ja", "zh"]
 
     private var recentLanguageCodes: [String] {
         recentLanguagesString.split(separator: ",").map(String.init).filter { !$0.isEmpty }
@@ -27,7 +27,7 @@ struct MiniRecorderView: View {
         var orderedCodes: [String] = []
         let candidateCodes = [transcriptionLanguage] + recentLanguageCodes + quickLanguageDefaults
 
-        for code in candidateCodes where code != "auto" && code != "hinglish" {
+        for code in candidateCodes where code != "auto" && code != "hinglish" && code != "en" {
             guard !orderedCodes.contains(code) else { continue }
             guard GeneralSettingsTab.whisperLanguages.contains(where: { $0.code == code }) else {
                 continue
@@ -136,6 +136,7 @@ struct MiniRecorderView: View {
 
     private var languageControl: some View {
         Menu {
+            Button(ModelSelection.languageName(for: "en")) { setLanguage("en") }
             Button(ModelSelection.languageName(for: "hinglish")) { setLanguage("hinglish") }
             Button(ModelSelection.languageName(for: "auto")) { setLanguage("auto") }
             if !quickLanguageCodes.isEmpty {
@@ -555,10 +556,10 @@ struct MiniRecorderView: View {
         ForEach(AIModel.availableModels) { model in
             Button {
                 if model.isHinglish {
-                    transcriptionLanguage = ModelSelection.defaultLanguage
+                    transcriptionLanguage = ModelSelection.hinglishLanguage
                 } else {
                     selectedModel = model.variant
-                    if transcriptionLanguage == ModelSelection.defaultLanguage {
+                    if transcriptionLanguage == ModelSelection.hinglishLanguage {
                         transcriptionLanguage = "auto"
                     }
                 }

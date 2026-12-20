@@ -35,18 +35,20 @@ final class ConversationSessionTests: XCTestCase {
         XCTAssertTrue(reopened.includeTimestamps)
     }
 
-    func testHinglishLanguageIsDefaultAndPersists() throws {
+    func testEnglishIsDefaultAndTheLanguagePicksTheModel() throws {
         let suite = "Yapper-Session-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set("openai_whisper-large-v3", forKey: ModelSelection.defaultsKey)
+        defaults.set(ParakeetCatalog.ultraVariant, forKey: ModelSelection.defaultsKey)
         let first = ConversationSession(history: HistoryService(defaults: defaults), defaults: defaults)
-        XCTAssertEqual(first.language, "hinglish")
+        XCTAssertEqual(first.language, "en")
+        XCTAssertEqual(first.selectedModel, ParakeetCatalog.ultraVariant)
+        first.selectLanguage("hinglish")
         XCTAssertEqual(first.selectedModel, AIModel.hinglishVariant)
         first.selectLanguage("zh")
         let reopened = ConversationSession(history: HistoryService(defaults: defaults), defaults: defaults)
         XCTAssertEqual(reopened.language, "zh")
-        XCTAssertEqual(reopened.selectedModel, "openai_whisper-large-v3")
+        XCTAssertEqual(reopened.selectedModel, CohereCatalog.nanoVariant)
     }
 
     func testSessionOutlivesItsViewsAndSavesOnce() async throws {
@@ -65,7 +67,7 @@ final class ConversationSessionTests: XCTestCase {
         await fulfillment(of: [started], timeout: 3)
         XCTAssertTrue(session.isBusy)
         XCTAssertEqual(session.phase, .processing)
-        defaults.set("openai_whisper-large-v3", forKey: ModelSelection.defaultsKey)
+        defaults.set(ParakeetCatalog.ultraVariant, forKey: ModelSelection.defaultsKey)
         XCTAssertEqual(session.activeModel, "openai_whisper-large-v3-v20240930_turbo")
         processor.continuation?.resume()
         await session.waitUntilFinished()

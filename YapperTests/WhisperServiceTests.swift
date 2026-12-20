@@ -35,8 +35,8 @@ final class WhisperServiceTests: XCTestCase {
     func testIdleModelsUnloadAndRecordingKeepsThemResident() async throws {
         let whisper = StubSpeechEngine()
         let manager = TranscriptionManager(whisper: whisper, parakeet: StubSpeechEngine(), gate: NativeInferenceGate(),
-            selectedVariant: { "openai_whisper-large-v3" }, modelReady: { _ in true }, idleDelay: { 0.03 })
-        try await manager.loadModel(variant: "openai_whisper-large-v3")
+            selectedVariant: { "openai_whisper-large-v3-v20240930_turbo" }, modelReady: { _ in true }, idleDelay: { 0.03 })
+        try await manager.loadModel(variant: "openai_whisper-large-v3-v20240930_turbo")
         let recording = UUID()
         manager.beginRecording(recording)
         try await Task.sleep(for: .milliseconds(80))
@@ -44,7 +44,7 @@ final class WhisperServiceTests: XCTestCase {
         manager.endRecording(recording)
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(whisper.isInitialized)
-        try await manager.loadModel(variant: "openai_whisper-large-v3")
+        try await manager.loadModel(variant: "openai_whisper-large-v3-v20240930_turbo")
         XCTAssertTrue(whisper.isInitialized)
         XCTAssertEqual(whisper.loads.count, 2)
     }
@@ -90,12 +90,12 @@ final class WhisperServiceTests: XCTestCase {
                 XCTAssertEqual(raw, "Raw words", "Smart cleanup refines the Auto Edit result")
                 return "Edited words"
             })
-        let result = try await manager.transcribeDetailed(audioFile: URL(fileURLWithPath: "/unused"), variant: "openai_whisper-large-v3", language: "en")
+        let result = try await manager.transcribeDetailed(audioFile: URL(fileURLWithPath: "/unused"), variant: "openai_whisper-large-v3-v20240930_turbo", language: "en")
         XCTAssertEqual(result.text, "Edited words")
         XCTAssertEqual(result.rawText, "raw words")
         let unavailable = TranscriptionManager(whisper: StubSpeechEngine(), parakeet: StubSpeechEngine(), gate: NativeInferenceGate(),
             autoEditEnabled: { true }, idleDelay: { 0 }, smartCleanup: { _ in throw AppleDictationCleanup.CleanupError.unavailable })
-        let fallback = try await unavailable.transcribeDetailed(audioFile: URL(fileURLWithPath: "/unused"), variant: "openai_whisper-large-v3", language: "en")
+        let fallback = try await unavailable.transcribeDetailed(audioFile: URL(fileURLWithPath: "/unused"), variant: "openai_whisper-large-v3-v20240930_turbo", language: "en")
         XCTAssertEqual(fallback.text, "Raw words")
         XCTAssertEqual(fallback.rawText, "raw words")
         XCTAssertNotNil(fallback.cleanupNote)
@@ -110,7 +110,7 @@ final class WhisperServiceTests: XCTestCase {
                 await self.fulfillment(of: [released], timeout: 2)
                 return "Edited words"
             })
-        let result = try await manager.transcribeDetailed(audioFile: URL(fileURLWithPath: "/unused"), variant: "openai_whisper-large-v3", language: "en")
+        let result = try await manager.transcribeDetailed(audioFile: URL(fileURLWithPath: "/unused"), variant: "openai_whisper-large-v3-v20240930_turbo", language: "en")
         XCTAssertEqual(result.text, "Edited words")
     }
 
@@ -137,10 +137,18 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertTrue(turbo.supports(language: "mixed"))
         XCTAssertEqual(ModelStorage.whisperVariant(for: turbo.variant)?.description, "large-v3")
         XCTAssertEqual(AIModel.availableModels.count, 4)
-        let parakeet = try XCTUnwrap(AIModel.availableModels.first { $0.variant == ParakeetCatalog.v3Variant })
+        XCTAssertFalse(AIModel.availableModels.contains { $0.variant == "openai_whisper-large-v3" })
+        let parakeet = try XCTUnwrap(AIModel.availableModels.first { $0.variant == ParakeetCatalog.ultraVariant })
+        XCTAssertEqual(ParakeetCatalog.version(for: parakeet.variant), .ultra)
         XCTAssertTrue(parakeet.supports(language: "fr"))
         XCTAssertFalse(parakeet.supports(language: "gu"))
         XCTAssertThrowsError(try TranscriptionManager.validate(variant: parakeet.variant, language: "zh"))
+        let cohere = try XCTUnwrap(AIModel.availableModels.first { $0.variant == CohereCatalog.nanoVariant })
+        XCTAssertEqual(cohere.engine, .cohere)
+        XCTAssertTrue(cohere.supports(language: "ja"))
+        XCTAssertFalse(cohere.supports(language: "hi"))
+        XCTAssertFalse(cohere.usesPreferredWords)
+        XCTAssertNil(ModelStorage.tokenizerDirectory(for: cohere.variant))
         XCTAssertThrowsError(try TranscriptionManager.validate(variant: "", language: "auto"))
     }
 
@@ -180,14 +188,14 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(whisper.currentModelVariant, "openai_whisper-large-v3-v20240930_turbo")
         XCTAssertEqual(whisper.structuredCalls, 1)
         _ = try await gate.run {
-            try await manager.transcribeConversationWhileLocked(audioFile: url, variant: ParakeetCatalog.v3Variant, language: "en") { _ in }
+            try await manager.transcribeConversationWhileLocked(audioFile: url, variant: ParakeetCatalog.ultraVariant, language: "en") { _ in }
         }
         XCTAssertFalse(whisper.isInitialized)
         XCTAssertEqual(parakeet.structuredCalls, 1)
-        XCTAssertEqual(manager.currentModelVariant, ParakeetCatalog.v3Variant)
+        XCTAssertEqual(manager.currentModelVariant, ParakeetCatalog.ultraVariant)
         parakeet.failLoad = true
         parakeet.isInitialized = false
-        do { try await manager.loadModel(variant: ParakeetCatalog.v3Variant); XCTFail("Expected failure") }
+        do { try await manager.loadModel(variant: ParakeetCatalog.ultraVariant); XCTFail("Expected failure") }
         catch { XCTAssertFalse(manager.isInitialized) }
     }
 
@@ -204,7 +212,7 @@ final class WhisperServiceTests: XCTestCase {
         let first = manager.warmSelectedModel()
         let joined = manager.warmSelectedModel()
         await fulfillment(of: [unloading], timeout: 2)
-        selection = ParakeetCatalog.v3Variant
+        selection = ParakeetCatalog.ultraVariant
         whisper.onUnload = nil
         let latest = manager.warmSelectedModel()
         resume?.resume()
@@ -250,7 +258,7 @@ final class WhisperServiceTests: XCTestCase {
         let unloading = expectation(description: "Resident model unloading")
         var resume: CheckedContinuation<Void, Never>?
         whisper.onUnload = { await withCheckedContinuation { resume = $0; unloading.fulfill() } }
-        selection.setString(ParakeetCatalog.v3Variant)
+        selection.setString(ParakeetCatalog.ultraVariant)
         let obsolete = manager.warmSelectedModel()
         await fulfillment(of: [unloading], timeout: 2)
         selection.setString(turbo)
@@ -334,21 +342,22 @@ final class WhisperServiceTests: XCTestCase {
 
         let (fresh, freshSuite) = try profile([:])
         defer { fresh.removePersistentDomain(forName: freshSuite) }
-        XCTAssertEqual(fresh.string(forKey: "transcriptionLanguage"), "hinglish")
+        XCTAssertEqual(fresh.string(forKey: "transcriptionLanguage"), "en")
+        XCTAssertEqual(ModelSelection.selectedVariant(fresh), ParakeetCatalog.ultraVariant)
         XCTAssertTrue(fresh.bool(forKey: "enableAutoEdit"))
         XCTAssertNil(fresh.persistentDomain(forName: freshSuite)?["transcriptionLanguage"])
         // Finishing onboarding after the first launch must not turn a fresh install into an upgrader.
         fresh.set(true, forKey: "hasCompletedOnboarding")
         ModelSelection.registerDefaults(fresh, domain: freshSuite)
-        XCTAssertEqual(fresh.string(forKey: "transcriptionLanguage"), "hinglish")
+        XCTAssertEqual(fresh.string(forKey: "transcriptionLanguage"), "en")
 
         let (upgrader, upgraderSuite) = try profile(
-            ["hasCompletedOnboarding": true, ModelSelection.defaultsKey: "openai_whisper-large-v3"])
+            ["hasCompletedOnboarding": true, ModelSelection.defaultsKey: "openai_whisper-large-v3-v20240930_turbo"])
         defer { upgrader.removePersistentDomain(forName: upgraderSuite) }
         XCTAssertEqual(upgrader.string(forKey: "transcriptionLanguage"), "auto")
         XCTAssertFalse(upgrader.bool(forKey: "enableAutoEdit"))
-        XCTAssertEqual(upgrader.string(forKey: ModelSelection.defaultsKey), "openai_whisper-large-v3")
-        XCTAssertEqual(ModelSelection.selectedVariant(upgrader), "openai_whisper-large-v3")
+        XCTAssertEqual(upgrader.string(forKey: ModelSelection.defaultsKey), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.selectedVariant(upgrader), "openai_whisper-large-v3-v20240930_turbo")
 
         let (explicit, explicitSuite) = try profile(["hasCompletedOnboarding": true,
             "transcriptionLanguage": "hinglish", "enableAutoEdit": true])
@@ -356,10 +365,42 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(explicit.string(forKey: "transcriptionLanguage"), "hinglish")
         XCTAssertTrue(explicit.bool(forKey: "enableAutoEdit"))
 
-        XCTAssertEqual(ModelSelection.resolvedVariant("openai_whisper-large-v3", language: "hinglish"),
+        XCTAssertEqual(ModelSelection.resolvedVariant("openai_whisper-large-v3-v20240930_turbo", language: "hinglish"),
             AIModel.hinglishVariant)
-        XCTAssertEqual(ModelSelection.resolvedVariant("openai_whisper-large-v3", language: "zh"),
-            "openai_whisper-large-v3")
+        XCTAssertEqual(ModelSelection.resolvedVariant("openai_whisper-large-v3-v20240930_turbo", language: "zh"),
+            "openai_whisper-large-v3-v20240930_turbo")
+    }
+
+    func testSpokenLanguagePicksAModelThatSupportsIt() {
+        let ultra = ParakeetCatalog.ultraVariant
+        XCTAssertEqual(AIModel.recommendedModel().variant, ultra)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "en"), ultra)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "auto"), ultra)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "fr"), ultra)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "hinglish"), AIModel.hinglishVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "hi"), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "mixed"), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.resolvedVariant(ultra, language: "ja"), CohereCatalog.nanoVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(CohereCatalog.nanoVariant, language: "fr"), CohereCatalog.nanoVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(ModelSelection.none, language: "en"), ModelSelection.none)
+    }
+
+    func testEarlierInstallsKeepImplicitHinglishButNotAnExplicitLanguage() throws {
+        for (stored, expected) in [(nil, "hinglish"), ("en", "en"), ("auto", "auto")] as [(String?, String)] {
+            let suite = "Yapper-Keep-Hinglish-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            // A 1.3.x install: its earlier launches saved these flags but never the Hinglish default.
+            defaults.set(true, forKey: "hasCompletedOnboarding")
+            defaults.set(true, forKey: "didKeepLegacyLanguageDefaults")
+            defaults.set(true, forKey: "didRepairStrandedAutoLanguage")
+            if let stored { defaults.set(stored, forKey: "transcriptionLanguage") }
+            ModelSelection.registerDefaults(defaults, domain: suite)
+            XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), expected)
+            defaults.set("en", forKey: "transcriptionLanguage")
+            ModelSelection.registerDefaults(defaults, domain: suite)
+            XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), "en")
+        }
     }
 
     func testImplicitHinglishUpgradeDoesNotCreateAnEmptyModelSelection() throws {
@@ -407,9 +448,9 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(try profile(selected: "", hinglishReady: true).0.string(forKey: "transcriptionLanguage"), "hinglish")
         XCTAssertEqual(try profile(selected: nil, hinglishReady: false).0.string(forKey: "transcriptionLanguage"), "auto")
         XCTAssertEqual(try profile(selected: AIModel.hinglishVariant, hinglishReady: true).0.string(forKey: "transcriptionLanguage"), "auto")
-        let (general, _) = try profile(selected: "openai_whisper-large-v3", hinglishReady: true)
+        let (general, _) = try profile(selected: "openai_whisper-large-v3-v20240930_turbo", hinglishReady: true)
         XCTAssertEqual(general.string(forKey: "transcriptionLanguage"), "auto")
-        XCTAssertEqual(ModelSelection.selectedVariant(general), "openai_whisper-large-v3")
+        XCTAssertEqual(ModelSelection.selectedVariant(general), "openai_whisper-large-v3-v20240930_turbo")
     }
 
     func testSharedMacAndWindowsCleanupContract() throws {
@@ -499,9 +540,9 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(output.timing.total, output.timing.inference)
 
         let parakeetOutput = try await manager.transcribeDetailed(
-            audioFile: URL(fileURLWithPath: "/unused.wav"), variant: ParakeetCatalog.v3Variant, language: "en")
+            audioFile: URL(fileURLWithPath: "/unused.wav"), variant: ParakeetCatalog.ultraVariant, language: "en")
         XCTAssertEqual(parakeetOutput.text, "Raw words")
-        XCTAssertEqual(manager.currentModelVariant, ParakeetCatalog.v3Variant)
+        XCTAssertEqual(manager.currentModelVariant, ParakeetCatalog.ultraVariant)
     }
 
     func testNativeWhisperAndParakeetUseIsolatedCopies() async throws {
@@ -534,7 +575,7 @@ final class WhisperServiceTests: XCTestCase {
         }
         let manager = TranscriptionManager.shared
         let variants = (ProcessInfo.processInfo.environment["YAPPER_NATIVE_VARIANT"]).map { [$0] }
-            ?? ["openai_whisper-large-v3-v20240930_turbo", AIModel.hinglishVariant, ParakeetCatalog.v3Variant]
+            ?? ["openai_whisper-large-v3-v20240930_turbo", AIModel.hinglishVariant, ParakeetCatalog.ultraVariant]
         for variant in variants {
             let words = try await NativeInferenceGate.shared.run {
                 try await manager.transcribeConversationWhileLocked(
@@ -568,7 +609,7 @@ final class WhisperServiceTests: XCTestCase {
             XCTAssertLessThanOrEqual(Set(first.map(\.speakerID)).count, 8)
             XCTAssertTrue(first.allSatisfy { $0.start >= 0 && $0.end > $0.start })
         }
-        await NativeInferenceGate.shared.run { await manager.unloadWhileLocked(variant: ParakeetCatalog.v3Variant) }
+        await NativeInferenceGate.shared.run { await manager.unloadWhileLocked(variant: ParakeetCatalog.ultraVariant) }
     }
 
     func testNativeDictationHintPreviewAndReloadWhenEnabled() async throws {

@@ -9,9 +9,11 @@ struct AIModel: Identifiable, Equatable {
     let variant: String
     let details: String
     let size: String
-    // Legacy recommendation weights, not measured performance or UI ratings.
+    // Relative bars for Settings > Models, not measured performance.
     let speed: Double
     let accuracy: Double
+    /// Measured: average English word error rate (%) on the Open ASR Leaderboard; picks the default.
+    let englishWER: Double?
     let expectedSizeBytes: Int64  // Minimum expected size in bytes for validation
     let minimumRAMGB: Int  // Minimum device RAM in GB for reliable loading
     /// Which backend runs this model. Defaults to `.whisper` so existing
@@ -31,7 +33,12 @@ struct AIModel: Identifiable, Equatable {
 
     var languageSupportLabel: String {
         if isHinglish { return "Hindi + English · Latin script" }
-        return isEnglishOnly ? "English-only" : "Multilingual"
+        if isEnglishOnly { return "English-only" }
+        switch engine {
+        case .parakeet: return "English + 24 European languages"
+        case .cohere: return "English + 13 languages"
+        case .whisper: return "Multilingual"
+        }
     }
 
     var isHinglish: Bool { variant == Self.hinglishVariant }
@@ -40,38 +47,61 @@ struct AIModel: Identifiable, Equatable {
         englishOnlyOverride ?? variant.hasSuffix(".en")
     }
 
+    /// Whisper takes preferred words as a prompt and v3-family Parakeet as a decode-time word list.
+    var usesPreferredWords: Bool { engine != .cohere }
+
+    private static let parakeetLanguages: Set<String> = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu",
+        "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"]
+
     func supports(language: String) -> Bool {
         if isHinglish { return ["auto", "en", "hi", "hinglish", "mr", "mixed"].contains(language) }
         if language == "auto" { return true }
         if isEnglishOnly { return language == "en" }
-        if engine == .parakeet {
-            return ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"].contains(language)
+        switch engine {
+        case .parakeet: return Self.parakeetLanguages.contains(language)
+        case .cohere: return CohereCatalog.languages.contains(language)
+        case .whisper: return language == "mixed" || GeneralSettingsTab.whisperLanguages.contains { $0.code == language }
         }
-        return language == "mixed" || GeneralSettingsTab.whisperLanguages.contains { $0.code == language }
     }
 
-    // Preserve the existing recommendation ordering. These weights are heuristic
-    // inputs only; model choice still requires an explicit user action.
+    /// English models first, in the order of their English accuracy; Hindi-English last.
+    /// `englishWER` is the average English word error rate on the Hugging Face Open ASR
+    /// Leaderboard (v1.20.0, 2026-12-18); lower is better.
     static let availableModels: [AIModel] = [
+        AIModel(
+            name: "Parakeet Ultra",
+            variant: ParakeetCatalog.ultraVariant,
+            details: "The fastest and the default for English. It learns your preferred words and also covers 24 European languages.",
+            size: "0.6 GB",
+            speed: 9.8,
+            accuracy: 9.3,
+            englishWER: 6.56,
+            expectedSizeBytes: 600_000_000,
+            minimumRAMGB: 4,
+            engine: .parakeet
+        ),
+        AIModel(
+            name: "Cohere Transcribe 2.0 Nano",
+            variant: CohereCatalog.nanoVariant,
+            details: "The most accurate English on benchmarks, plus 13 more languages. It cannot use your preferred words.",
+            size: "0.6 GB",
+            speed: 8.8,
+            accuracy: 9.6,
+            englishWER: 5.77,
+            expectedSizeBytes: 580_000_000,
+            minimumRAMGB: 8,
+            engine: .cohere
+        ),
         AIModel(
             name: "Whisper Large v3 Turbo",
             variant: "openai_whisper-large-v3-v20240930_turbo",
-            details: "A fast, accurate choice for everyday dictation and conversations in many languages.",
+            details: "For other languages and automatic language detection, about 100 in all.",
             size: "1.6 GB",
             speed: 7.0,
-            accuracy: 9.5,
+            accuracy: 8.8,
+            englishWER: 8.75,
             expectedSizeBytes: 1_500_000_000,
             minimumRAMGB: 8
-        ),
-        AIModel(
-            name: "Whisper Large v3",
-            variant: "openai_whisper-large-v3",
-            details: "The full-size model for careful transcription in many languages, slower than Turbo.",
-            size: "~3 GB",
-            speed: 4.0,
-            accuracy: 9.5,
-            expectedSizeBytes: 2_800_000_000,
-            minimumRAMGB: 16
         ),
         AIModel(
             name: "Whisper Hinglish Turbo",
@@ -80,6 +110,7 @@ struct AIModel: Identifiable, Equatable {
             size: "1.6 GB",
             speed: 7.0,
             accuracy: 8.8,
+            englishWER: nil,
             expectedSizeBytes: 1_500_000_000,
             minimumRAMGB: 8,
             isSpecialized: true,
@@ -87,22 +118,9 @@ struct AIModel: Identifiable, Equatable {
             downloadRevision: ModelStorage.hinglishRevision,
             downloadFolder: ModelStorage.hinglishFolder
         ),
-        // NVIDIA Parakeet (run on-device via FluidAudio / CoreML).
-        // Download size is approximate (FluidAudio fetches the int8 weight set).
-        AIModel(
-            name: "Parakeet TDT v3",
-            variant: ParakeetCatalog.v3Variant,
-            details: "NVIDIA's model for 25 European languages, including English, and the lightest on memory.",
-            size: "~2 GB",
-            speed: 9.7,
-            accuracy: 9.2,
-            expectedSizeBytes: 500_000_000,
-            minimumRAMGB: 4,
-            engine: .parakeet
-        ),
     ]
 
-    /// Selections from models removed in 1.3.0 move to the closest kept model.
+    /// Selections from models removed in 1.3.0 and 1.4.0 move to the closest kept model.
     /// Their files stay on disk until the user removes them in Settings > Models.
     static let removedVariantReplacements: [String: String] = [
         "openai_whisper-large-v3_turbo": "openai_whisper-large-v3-v20240930_turbo",
@@ -110,18 +128,28 @@ struct AIModel: Identifiable, Equatable {
         "openai_whisper-small.en": "openai_whisper-large-v3-v20240930_turbo",
         "openai_whisper-base.en": "openai_whisper-large-v3-v20240930_turbo",
         "openai_whisper-tiny": "openai_whisper-large-v3-v20240930_turbo",
-        "parakeet-tdt-0.6b-v2": ParakeetCatalog.v3Variant,
-        "parakeet-tdt-ctc-110m": ParakeetCatalog.v3Variant,
+        "openai_whisper-large-v3": "openai_whisper-large-v3-v20240930_turbo",
+        ParakeetCatalog.v3Variant: ParakeetCatalog.ultraVariant,
+        ParakeetCatalog.v2Variant: ParakeetCatalog.ultraVariant,
+        ParakeetCatalog.ctc110mVariant: ParakeetCatalog.ultraVariant,
     ]
 
-    static func migrateRemovedSelection(_ defaults: UserDefaults = .standard) {
+    /// Returns true when the saved selection moved. The full Whisper Large v3 dropped text on long
+    /// dictations with the preferred-words prompt (2026-12-17), so English speakers on it move to the
+    /// English default and everyone else to Turbo.
+    @discardableResult
+    static func migrateRemovedSelection(_ defaults: UserDefaults = .standard) -> Bool {
         guard let selected = defaults.string(forKey: ModelSelection.defaultsKey),
-              let replacement = removedVariantReplacements[selected] else { return }
+              var replacement = removedVariantReplacements[selected] else { return false }
+        if selected == "openai_whisper-large-v3", defaults.string(forKey: "transcriptionLanguage") == "en" {
+            replacement = recommendedModel().variant
+        }
         defaults.set(replacement, forKey: ModelSelection.defaultsKey)
+        return true
     }
 
     /// Downloaded model folders that no catalog model uses: removed Whisper and
-    /// Parakeet variants and their tokenizers. Speaker models are never included.
+    /// Parakeet variants and their tokenizers, and the speaker bundle FluidAudio 0.18 replaced.
     static func unusedModelFolders(base: URL = ModelStorage.whisperKitBase) -> [URL] {
         let files = FileManager.default
         func children(_ dir: URL) -> [URL] {
@@ -134,12 +162,15 @@ struct AIModel: Identifiable, Equatable {
             ModelStorage.tokenizerDirectory(for: $0.variant)?.lastPathComponent
         })
         let parakeet = base.appendingPathComponent("FluidAudio/Models", isDirectory: true)
-        let removedParakeet = Set([AsrModelVersion.v2, .tdtCtc110m].map {
+        let removedParakeet = Set([AsrModelVersion.v3, .v2, .tdtCtc110m].map {
             AsrModels.defaultCacheDirectory(for: $0).lastPathComponent
         })
+        // FluidAudio 0.18 loads the speaker model from `monolithic/v2/`; the bundles beside it are the old export.
+        let oldSpeakers = parakeet.appendingPathComponent("nemotron-3-diarization/monolithic", isDirectory: true)
         return children(whisperModels).filter { !kept.contains($0.lastPathComponent) }
             + children(tokenizers).filter { !keptTokenizers.contains($0.lastPathComponent) }
             + children(parakeet).filter { removedParakeet.contains($0.lastPathComponent) }
+            + children(oldSpeakers).filter { $0.lastPathComponent != "v2" }
     }
 
     static func allocatedSize(of folders: [URL]) -> Int64 {
@@ -165,47 +196,14 @@ struct AIModel: Identifiable, Equatable {
         return availableModels.first(where: { $0.variant == variant })?.engine ?? .whisper
     }
 
-    /// Recommends the best-fitting model for this Mac, weighing speed and accuracy
-    /// evenly-ish (40/60) and considering RAM, chip tier, and the Neural Engine.
+    /// The English default: the lowest English word error rate among models that fit this Mac and use
+    /// preferred words. Cohere's lower rate comes without them, so it stays an explicit choice; Hindi and
+    /// Hinglish get their own model through the spoken-language setting.
     static func recommendedModel(for capability: DeviceCapability = .current) -> AIModel {
-        let fits = availableModels.filter {
-            !$0.isSpecialized && capability.ramGB >= $0.minimumRAMGB
-        }
-        let pool = fits.isEmpty ? availableModels : fits
-        return pool.max {
-            recommendationScore($0, capability: capability) < recommendationScore($1, capability: capability)
-        } ?? availableModels.last!
-    }
-
-    /// 0.0–1.0-ish fitness score; higher is a better match for the machine.
-    static func recommendationScore(_ model: AIModel, capability: DeviceCapability) -> Double {
-        let (wSpeed, wAccuracy) = (0.4, 0.6)
-        let speedN = model.speed / 10.0
-        let accuracyN = model.accuracy / 10.0
-
-        // A slow model feels slower on a weaker Mac, so scale perceived speed by
-        // the device tier (weak machines drag large/slow models down).
-        let effectiveSpeed = speedN * (0.5 + 0.5 * capability.performanceTier)
-
-        var score = wSpeed * effectiveSpeed + wAccuracy * accuracyN
-
-        // Lightly reward comfortable RAM headroom so we don't pick a model that
-        // only just fits.
-        let headroom = Double(capability.ramGB - model.minimumRAMGB)
-        score += min(0.1, max(0, headroom) * 0.01)
-
-        // Intel Macs have no Neural Engine and struggle with the largest models.
-        if !capability.hasNeuralEngine && model.expectedSizeBytes > 1_000_000_000 {
-            score -= 0.15
-        }
-
-        return score
-    }
-
-    /// Backward-compatible RAM-only recommendation used by older call sites.
-    static func recommendedModel(forDeviceRAMGB ram: Int) -> AIModel {
-        return availableModels.first(where: { ram >= $0.minimumRAMGB })
-            ?? availableModels.last!  // Fallback to smallest
+        let english = availableModels.filter { !$0.isSpecialized && $0.usesPreferredWords && $0.englishWER != nil }
+        let fits = english.filter { capability.ramGB >= $0.minimumRAMGB }
+        return (fits.isEmpty ? english : fits).min { ($0.englishWER ?? 100) < ($1.englishWER ?? 100) }
+            ?? availableModels[0]
     }
 
     /// Returns a warning string if this model may not work well on the device, nil otherwise

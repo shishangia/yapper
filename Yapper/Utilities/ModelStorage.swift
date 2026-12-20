@@ -32,6 +32,7 @@ enum ModelStorage {
             let version = ParakeetCatalog.version(for: variant)
             return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version)
         }
+        if model.engine == .cohere { return cohereModelReady(at: cohereDirectory) }
         guard let tokenizer = tokenizerDirectory(for: variant) else { return false }
         let root = transcriptionModelDirectory(for: variant)
         return ["AudioEncoder.mlmodelc", "TextDecoder.mlmodelc", "MelSpectrogram.mlmodelc", "config.json"].allSatisfy {
@@ -68,6 +69,23 @@ enum ModelStorage {
 
     static var fluidAudioModelsDir: URL {
         whisperKitBase.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+    }
+
+    /// `ModelHub.download` places the repo's `q8/` folder here.
+    static var cohereDirectory: URL {
+        fluidAudioModelsDir.appendingPathComponent(CohereCatalog.model.repo.folderName, isDirectory: true)
+    }
+
+    /// Every required file is present and no interrupted download left `.partial` weights behind.
+    static func cohereModelReady(at directory: URL) -> Bool {
+        let files = FileManager.default
+        guard CohereCatalog.requiredFiles.allSatisfy({ files.fileExists(atPath: directory.appendingPathComponent($0).path) })
+        else { return false }
+        let items = files.enumerator(at: directory, includingPropertiesForKeys: nil)
+        while let item = items?.nextObject() as? URL {
+            if item.pathExtension == "partial" { return false }
+        }
+        return true
     }
 
     static var nemotronSpeakerDirectory: URL {

@@ -150,6 +150,9 @@ final class ModelDownloadService: ObservableObject {
                 let version = ParakeetCatalog.version(for: variant)
                 _ = try await AsrModels.download(to: ModelStorage.parakeetCacheDirectory(for: version),
                     version: version, progressHandler: { progress($0.fractionCompleted) })
+            } else if AIModel.engineKind(for: variant) == .cohere {
+                try await ModelHub.download(CohereCatalog.model.repo, to: ModelStorage.fluidAudioModelsDir,
+                    progressHandler: { progress($0.fractionCompleted) })
             } else {
                 ModelStorage.ensureWhisperKitModelsDir()
                 if let model = AIModel.availableModels.first(where: { $0.variant == variant }),
@@ -170,7 +173,7 @@ final class ModelDownloadService: ObservableObject {
             _ = try await ModelUtilities.loadTokenizer(for: model, tokenizerFolder: ModelStorage.whisperKitBase)
         }, isReady: { variant in
             guard ModelStorage.transcriptionModelReady(variant) else { return false }
-            if AIModel.engineKind(for: variant) == .parakeet { return true }
+            if AIModel.engineKind(for: variant) != .whisper { return true }
             let bytes = Self.calculateDirectorySize(at: ModelStorage.transcriptionModelDirectory(for: variant))
             return bytes >= Int64(Double(AIModel.expectedSize(for: variant)) * 0.8)
         }, didDownload: { _ in
@@ -282,6 +285,13 @@ final class ModelDownloadService: ObservableObject {
             do {
                 if FileManager.default.fileExists(atPath: cacheDir.path) { try FileManager.default.removeItem(at: cacheDir) }
                 return "Deleted Parakeet model cache for \(variant)"
+            } catch { return error.localizedDescription }
+        }
+        if AIModel.engineKind(for: variant) == .cohere {
+            do {
+                let directory = ModelStorage.cohereDirectory
+                if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+                return "Deleted Cohere model cache"
             } catch { return error.localizedDescription }
         }
         if variant == AIModel.hinglishVariant {

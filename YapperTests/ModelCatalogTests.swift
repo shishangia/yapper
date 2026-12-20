@@ -10,15 +10,22 @@ final class ModelCatalogTests: XCTestCase {
         let expected = [
             "openai_whisper-large-v3_turbo": "openai_whisper-large-v3-v20240930_turbo",
             "openai_whisper-tiny": "openai_whisper-large-v3-v20240930_turbo",
-            "parakeet-tdt-0.6b-v2": ParakeetCatalog.v3Variant,
-            "parakeet-tdt-ctc-110m": ParakeetCatalog.v3Variant,
-            "openai_whisper-large-v3": "openai_whisper-large-v3",
+            "openai_whisper-large-v3": "openai_whisper-large-v3-v20240930_turbo",
+            "parakeet-tdt-0.6b-v3": ParakeetCatalog.ultraVariant,
+            "parakeet-tdt-0.6b-v2": ParakeetCatalog.ultraVariant,
+            "parakeet-tdt-ctc-110m": ParakeetCatalog.ultraVariant,
+            "openai_whisper-large-v3-v20240930_turbo": "openai_whisper-large-v3-v20240930_turbo",
         ]
         for (old, new) in expected {
             defaults.set(old, forKey: ModelSelection.defaultsKey)
-            AIModel.migrateRemovedSelection(defaults)
+            XCTAssertEqual(AIModel.migrateRemovedSelection(defaults), old != new)
             XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), new)
         }
+        // English speakers on the full Large v3 move to the English default instead.
+        defaults.set("en", forKey: "transcriptionLanguage")
+        defaults.set("openai_whisper-large-v3", forKey: ModelSelection.defaultsKey)
+        AIModel.migrateRemovedSelection(defaults)
+        XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), ParakeetCatalog.ultraVariant)
         XCTAssertTrue(AIModel.removedVariantReplacements.values.allSatisfy { variant in
             AIModel.availableModels.contains { $0.variant == variant }
         })
@@ -32,16 +39,20 @@ final class ModelCatalogTests: XCTestCase {
             "models/argmaxinc/whisperkit-coreml/openai_whisper-large-v3_turbo",
             "models/openai/whisper-large-v3",
             "models/openai/whisper-tiny",
-            "FluidAudio/Models/nemotron-3-diarization",
+            "FluidAudio/Models/nemotron-3-diarization/monolithic/Nemotron3Diarizer_fast128.mlmodelc",
+            "FluidAudio/Models/nemotron-3-diarization/monolithic/v2/Nemotron3Diarizer_fast128.mlmodelc",
+            "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .ultra).lastPathComponent,
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent,
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .v2).lastPathComponent,
+            "FluidAudio/Models/" + CohereCatalog.model.repo.folderName,
         ]
         for path in paths {
             try FileManager.default.createDirectory(at: base.appendingPathComponent(path), withIntermediateDirectories: true)
         }
         let unused = Set(AIModel.unusedModelFolders(base: base).map { $0.lastPathComponent })
-        XCTAssertEqual(unused, ["openai_whisper-large-v3_turbo", "whisper-tiny",
-            AsrModels.defaultCacheDirectory(for: .v2).lastPathComponent])
+        XCTAssertEqual(unused, ["openai_whisper-large-v3", "openai_whisper-large-v3_turbo", "whisper-tiny",
+            AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent,
+            AsrModels.defaultCacheDirectory(for: .v2).lastPathComponent, "Nemotron3Diarizer_fast128.mlmodelc"])
     }
 
     func testLanguageNamesAreSharedAcrossScreens() {

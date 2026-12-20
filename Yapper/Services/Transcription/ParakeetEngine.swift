@@ -3,13 +3,15 @@ import FluidAudio
 import CoreML
 
 enum ParakeetCatalog {
+    static let ultraVariant = "parakeet-ultra"
     static let v3Variant = "parakeet-tdt-0.6b-v3"
     static let v2Variant = "parakeet-tdt-0.6b-v2"
     static let ctc110mVariant = "parakeet-tdt-ctc-110m"
-    static let variants = [v3Variant, v2Variant, ctc110mVariant]
+    static let variants = [ultraVariant, v3Variant, v2Variant, ctc110mVariant]
 
     static func version(for variant: String) -> AsrModelVersion {
         switch variant {
+        case ultraVariant: return .ultra
         case v2Variant: return .v2
         case ctc110mVariant: return .tdtCtc110m
         default: return .v3
@@ -27,9 +29,10 @@ class ParakeetEngine: SpeechToTextEngine {
     var loadingStage = ""
     var currentModelVariant = ""
     private var manager: AsrManager?
+    private var preferredWords: [String] = []
     private init() {}
-    // This TDT decoder has no hint-only vocabulary API; replacement rules remain explicit.
-    func setPreferredWords(_ words: [String]) {}
+    /// v3-family models (Ultra) bias decoding toward these words; FluidAudio skips terms under three letters.
+    func setPreferredWords(_ words: [String]) { preferredWords = words }
 
     func loadModel(variant: String) async throws {
         if isInitialized, currentModelVariant == variant, manager != nil { return }
@@ -41,27 +44,10 @@ class ParakeetEngine: SpeechToTextEngine {
         let version = ParakeetCatalog.version(for: variant)
         let directory = ModelStorage.parakeetCacheDirectory(for: version)
         let models = try await Task.detached(priority: .userInitiated) {
-            // FluidAudio's convenience loader can download optional CTC weights even from a populated cache.
+            // loadLocal reads only this folder; FluidAudio's convenience loader can download optional CTC weights.
             let config = MLModelConfiguration()
             config.computeUnits = .cpuAndNeuralEngine
-            func load(_ name: String, cpu: Bool = false) throws -> MLModel {
-                let settings = MLModelConfiguration()
-                settings.computeUnits = cpu ? .cpuOnly : config.computeUnits
-                return try MLModel(contentsOf: directory.appendingPathComponent(name), configuration: settings)
-            }
-            let data = try Data(contentsOf: directory.appendingPathComponent(ModelNames.ASR.vocabularyFile))
-            let json = try JSONSerialization.jsonObject(with: data)
-            let vocabulary: [Int: String]
-            if let array = json as? [String] { vocabulary = Dictionary(uniqueKeysWithValues: array.enumerated().map { ($0.offset, $0.element) }) }
-            else if let values = json as? [String: String] {
-                vocabulary = Dictionary(uniqueKeysWithValues: values.compactMap { key, value in Int(key).map { ($0, value) } })
-            } else { throw ASRError.modelLoadFailed }
-            return try AsrModels(
-                encoder: version.hasFusedEncoder ? nil : load(version == .v3 ? ParakeetEncoderPrecision.int8.encoderFileName : ModelNames.ASR.encoderFile),
-                preprocessor: load(ModelNames.ASR.preprocessorFile, cpu: !version.hasFusedEncoder),
-                decoder: load(ModelNames.ASR.decoderFile),
-                joint: load(version == .v3 ? ModelNames.ASR.jointV3File : ModelNames.ASR.jointFile),
-                configuration: config, vocabulary: vocabulary, version: version)
+            return try AsrModels.loadLocal(from: directory, version: version, configuration: config)
         }.value
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
@@ -86,6 +72,7 @@ class ParakeetEngine: SpeechToTextEngine {
             do { for try await value in stream { progress(value) } } catch {}
         }
         defer { updates.cancel() }
+        await manager.setCustomVocabulary(preferredWords.map { CustomVocabularyTerm(text: $0) })
         var state = try TdtDecoderState(decoderLayers: ParakeetCatalog.version(for: currentModelVariant).decoderLayers)
         let result = try await manager.transcribe(audioFile, decoderState: &state, language: Language(rawValue: language))
         progress(1)

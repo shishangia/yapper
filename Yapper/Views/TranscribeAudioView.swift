@@ -37,7 +37,7 @@ struct TranscribeAudioView: View {
                         GridRow {
                             Text("Language").foregroundStyle(Color.textSecondary)
                             Picker("Spoken language", selection: $session.language) {
-                                ForEach(["auto", "hinglish", "en", "hi", "gu", "zh", "mixed"], id: \.self) {
+                                ForEach(["en", "hinglish", "auto", "hi", "gu", "zh", "mixed"], id: \.self) {
                                     Text(ModelSelection.languageName(for: $0)).tag($0)
                                 }
                             }

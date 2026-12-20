@@ -290,7 +290,6 @@ final class ConversationAlignmentTests: XCTestCase {
         XCTAssertFalse(options.withoutTimestamps)
         XCTAssertEqual(options.task, .transcribe)
         XCTAssertEqual(options.concurrentWorkerCount, 1)
-        XCTAssertTrue(AIModel.availableModels.contains { $0.variant == "openai_whisper-large-v3" })
         XCTAssertTrue(AIModel.availableModels.contains { $0.variant == "openai_whisper-large-v3-v20240930_turbo" })
     }
 }
