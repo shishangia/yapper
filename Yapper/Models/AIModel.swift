@@ -13,8 +13,6 @@ struct AIModel: Identifiable, Equatable {
     // Relative bars for Settings > Models, not measured performance.
     let speed: Double
     let accuracy: Double
-    /// Measured: average English word error rate (%) on the Open ASR Leaderboard; picks the default.
-    let englishWER: Double?
     let expectedSizeBytes: Int64  // Minimum expected size in bytes for validation
     let minimumRAMGB: Int  // Minimum device RAM in GB for reliable loading
     /// Which backend runs this model. Defaults to `.whisper` so existing
@@ -76,18 +74,28 @@ struct AIModel: Identifiable, Equatable {
         }
     }
 
-    /// English models first, Hindi-English last. `englishWER` is the word error rate on 150 English
-    /// FLEURS clips, measured on an M4 Pro on 2026-12-20 (Whisper fed in pieces); lower is better.
-    /// The order matches the Hugging Face Open ASR Leaderboard.
+    /// English models first, Hindi-English last.
     static let availableModels: [AIModel] = [
+        // Yapper uses Nano for English only: its language detection and other languages are untested here.
+        AIModel(
+            name: "Cohere Transcribe 2.0 Nano",
+            variant: CohereCatalog.nanoVariant,
+            details: "The default for English: accurate and small. It cannot use your preferred words.",
+            size: "0.6 GB",
+            speed: 8.5,
+            accuracy: 9.7,
+            expectedSizeBytes: 450_000_000,
+            minimumRAMGB: 8,
+            engine: .cohere,
+            englishOnlyOverride: true
+        ),
         AIModel(
             name: "Parakeet TDT v2",
             variant: ParakeetCatalog.v2Variant,
-            details: "The default for English: the fastest, and it learns your preferred words. English only.",
+            details: "The fastest, and it learns your preferred words. English only.",
             size: "0.6 GB",
             speed: 9.9,
             accuracy: 9.5,
-            englishWER: 5.30,
             expectedSizeBytes: 460_000_000,
             minimumRAMGB: 4,
             engine: .parakeet,
@@ -100,7 +108,6 @@ struct AIModel: Identifiable, Equatable {
             size: "4.3 GB",
             speed: 7.5,
             accuracy: 9.8,
-            englishWER: 4.99,
             expectedSizeBytes: 4_000_000_000,
             minimumRAMGB: 16,
             engine: .cohere
@@ -112,7 +119,6 @@ struct AIModel: Identifiable, Equatable {
             size: "0.7 GB",
             speed: 9.8,
             accuracy: 9.3,
-            englishWER: 5.94,
             expectedSizeBytes: 600_000_000,
             minimumRAMGB: 4,
             engine: .parakeet
@@ -124,7 +130,6 @@ struct AIModel: Identifiable, Equatable {
             size: "1.6 GB",
             speed: 7.0,
             accuracy: 9.2,
-            englishWER: 5.40,
             expectedSizeBytes: 1_500_000_000,
             minimumRAMGB: 8
         ),
@@ -135,7 +140,6 @@ struct AIModel: Identifiable, Equatable {
             size: "3.1 GB",
             speed: 5.0,
             accuracy: 9.3,
-            englishWER: nil,
             expectedSizeBytes: 3_000_000_000,
             minimumRAMGB: 16,
             isSpecialized: true,
@@ -149,7 +153,6 @@ struct AIModel: Identifiable, Equatable {
             size: "1.6 GB",
             speed: 7.0,
             accuracy: 8.8,
-            englishWER: nil,
             expectedSizeBytes: 1_500_000_000,
             minimumRAMGB: 8,
             isSpecialized: true,
@@ -235,14 +238,16 @@ struct AIModel: Identifiable, Equatable {
         return availableModels.first(where: { $0.variant == variant })?.engine ?? .whisper
     }
 
-    /// The English default: the lowest English word error rate among models that fit this Mac and use
-    /// preferred words. Cohere's lower rate comes without them, so it stays an explicit choice; Hindi and
-    /// Hinglish get their own model through the spoken-language setting.
+    /// The English default, set by hand rather than ranked from a benchmark. On Shivam's 144 dictations
+    /// (2026-12-20) Cohere Transcribe 2.0 Nano made 2.18% word errors against 3.19% for Parakeet TDT v2, and
+    /// Whisper Turbo was the worst English option there and dropped text, so Turbo is never the default.
+    /// Parakeet TDT v2 covers a Mac too small for Nano; Hindi and Hinglish get their own model through
+    /// the spoken-language setting.
+    static let englishDefaults = [CohereCatalog.nanoVariant, ParakeetCatalog.v2Variant]
+
     static func recommendedModel(for capability: DeviceCapability = .current) -> AIModel {
-        let english = availableModels.filter { !$0.isSpecialized && $0.usesPreferredWords && $0.englishWER != nil }
-        let fits = english.filter { capability.ramGB >= $0.minimumRAMGB }
-        return (fits.isEmpty ? english : fits).min { ($0.englishWER ?? 100) < ($1.englishWER ?? 100) }
-            ?? availableModels[0]
+        let defaults = englishDefaults.compactMap { variant in availableModels.first { $0.variant == variant } }
+        return defaults.first { capability.ramGB >= $0.minimumRAMGB } ?? defaults.last ?? availableModels[0]
     }
 
     /// Returns a warning string if this model may not work well on the device, nil otherwise

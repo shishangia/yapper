@@ -153,7 +153,7 @@ final class ModelDownloadService: ObservableObject {
                 try await CtcModels.download(to: ModelStorage.keywordModelDirectory,
                     progressHandler: { progress(0.85 + $0.fractionCompleted * 0.15) })
             } else if AIModel.engineKind(for: variant) == .cohere {
-                try await ModelHub.download(CohereCatalog.model.repo, to: ModelStorage.fluidAudioModelsDir,
+                try await ModelHub.download(CohereCatalog.model(for: variant).repo, to: ModelStorage.fluidAudioModelsDir,
                     progressHandler: { progress($0.fractionCompleted) })
             } else {
                 ModelStorage.ensureWhisperKitModelsDir()
@@ -291,9 +291,9 @@ final class ModelDownloadService: ObservableObject {
         }
         if AIModel.engineKind(for: variant) == .cohere {
             do {
-                let directory = ModelStorage.cohereDirectory
+                let directory = ModelStorage.cohereDirectory(for: variant)
                 if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
-                return "Deleted Cohere model cache"
+                return "Deleted Cohere model cache for \(variant)"
             } catch { return error.localizedDescription }
         }
         if AIModel.availableModels.first(where: { $0.variant == variant })?.downloadRepository != nil {

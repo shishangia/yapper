@@ -39,7 +39,7 @@ enum ModelStorage {
             let version = ParakeetCatalog.version(for: variant)
             return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version) && keywordModelsReady
         }
-        if model.engine == .cohere { return cohereModelReady(at: cohereDirectory) }
+        if model.engine == .cohere { return cohereModelReady(at: cohereDirectory(for: variant)) }
         guard let tokenizer = tokenizerDirectory(for: variant) else { return false }
         let root = transcriptionModelDirectory(for: variant)
         return ["AudioEncoder.mlmodelc", "TextDecoder.mlmodelc", "MelSpectrogram.mlmodelc", "config.json"].allSatisfy {
@@ -85,9 +85,9 @@ enum ModelStorage {
 
     static var keywordModelsReady: Bool { CtcModels.modelsExist(at: keywordModelDirectory) }
 
-    /// `ModelHub.download` places the repo's `q8/` folder here.
-    static var cohereDirectory: URL {
-        fluidAudioModelsDir.appendingPathComponent(CohereCatalog.model.repo.folderName, isDirectory: true)
+    /// `ModelHub.download` places the repo's `f16/` or `q8/` folder here.
+    static func cohereDirectory(for variant: String) -> URL {
+        fluidAudioModelsDir.appendingPathComponent(CohereCatalog.model(for: variant).repo.folderName, isDirectory: true)
     }
 
     /// Every required file is present and no interrupted download left `.partial` weights behind.

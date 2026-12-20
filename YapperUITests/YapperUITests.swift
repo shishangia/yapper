@@ -155,13 +155,13 @@ final class YapperUITests: XCTestCase {
             let app = XCUIApplication()
             addTeardownBlock { @MainActor in app.terminate() }
             app.launchArguments = ["--uitesting", "-ApplePersistenceIgnoreState", "YES", "-appTheme", appearance,
-                "-selectedModelVariant", "parakeet-tdt-0.6b-v2", "-transcriptionLanguage", "en"]
+                "-selectedModelVariant", "cohere-transcribe-2.0-nano", "-transcriptionLanguage", "en"]
             app.launch()
             openDashboard()
             XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 10))
             app.buttons["sidebar.settings"].click()
             app.buttons["settings.tab.models"].click()
-            let variants = ["parakeet-tdt-0.6b-v2", "cohere-transcribe-2.0", "parakeet-ultra", "openai_whisper-large-v3-v20240930_turbo",
+            let variants = ["cohere-transcribe-2.0-nano", "parakeet-tdt-0.6b-v2", "cohere-transcribe-2.0", "parakeet-ultra", "openai_whisper-large-v3-v20240930_turbo",
                 "trelis_whisper-hinglish-tara", "oriserve_whisper-hindi2hinglish-apex"]
             let cards = variants.map { app.descendants(matching: .any)["model.\($0)"] }
             XCTAssertTrue(cards[0].waitForExistence(timeout: 5))
