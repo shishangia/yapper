@@ -76,6 +76,10 @@ try {
         if (!$idleField) { throw 'Idle model setting missing' }
         $idleField.SetFocus()
         Capture-Window $window "$appearance-dictation-performance"
+        $modelList = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'ModelsList'))
+        if (!$modelList) { throw 'Model list missing' }
+        $modelList.SetFocus()
+        Capture-Window $window "$appearance-models"
     }
     Select-Page 'sidebar.dictionary'
     $preferredWords = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'preferredWords'))

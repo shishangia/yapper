@@ -50,32 +50,33 @@ enum ModelSelection {
         modelReady: (String) -> Bool = { ModelStorage.transcriptionModelReady($0) }
     ) -> String? {
         // Registered first, so a removed model of an install without a saved language moves to the English default.
-        let movedToEnglish = registerDefaults(defaults, domain: domain, hinglishReady: hinglishReady)
+        let changed = registerDefaults(defaults, domain: domain, hinglishReady: hinglishReady)
         let migrated = AIModel.migrateRemovedSelection(defaults)
         let variant = selectedVariant(defaults)
-        return (movedToEnglish || migrated) && !variant.isEmpty && !modelReady(variant) ? variant : nil
+        return (changed || migrated) && !variant.isEmpty && !modelReady(variant) ? variant : nil
     }
 
     /// Existing explicit language choices remain untouched by registered defaults. Returns true when
-    /// an earlier install moved from its unsaved Hinglish default to English.
+    /// an earlier install moved from its unsaved Hinglish default to English, or to the new English model.
     @discardableResult
     static func registerDefaults(
         _ defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
         hinglishReady: () -> Bool = { ModelStorage.transcriptionModelReady(AIModel.hinglishVariant) }
     ) -> Bool {
-        var movedToEnglish = false
+        var changed = false
         if let domain {
             let earlierInstall = !(defaults.persistentDomain(forName: domain) ?? [:]).isEmpty
             keepLegacyDefaults(defaults, domain: domain)
             repairStrandedAuto(defaults, domain: domain, hinglishReady: hinglishReady)
-            movedToEnglish = useEnglishForEarlierInstalls(defaults, domain: domain, earlierInstall: earlierInstall)
+            changed = useEnglishForEarlierInstalls(defaults, domain: domain, earlierInstall: earlierInstall)
+            changed = useNanoForAutomaticPicks(defaults, domain: domain, earlierInstall: earlierInstall) || changed
         }
         defaults.register(defaults: [
             "transcriptionLanguage": defaultLanguage,
             defaultsKey: AIModel.recommendedModel().variant,
             "enableAutoEdit": true,
         ])
-        return movedToEnglish
+        return changed
     }
 
     /// From 1.1.1 to 1.3.x installs defaulted to Hinglish without saving it. From 1.4.1 they dictate in
@@ -94,6 +95,26 @@ enum ModelSelection {
             defaults.set(AIModel.recommendedModel().variant, forKey: defaultsKey)
         }
         return true
+    }
+
+    /// 1.4.0 and 1.4.1 made Parakeet TDT v2 the English default and saved it whenever they picked the
+    /// model for someone (the 1.4.1 English move, the move off removed models). Earlier catalogs had no
+    /// v2, so a saved v2 is one of those automatic picks or someone choosing the default again in those
+    /// two versions; it moves to Cohere Transcribe 2.0 Nano once. A v2 chosen from 1.4.2 on stays. An
+    /// earlier install that never saved a model now gets Nano through the registered default.
+    private static func useNanoForAutomaticPicks(_ defaults: UserDefaults, domain: String, earlierInstall: Bool) -> Bool {
+        let migratedKey = "didUseNanoDefault"
+        let stored = defaults.persistentDomain(forName: domain) ?? [:]
+        guard stored[migratedKey] == nil else { return false }
+        defaults.set(true, forKey: migratedKey)
+        guard earlierInstall else { return false }
+        switch stored[defaultsKey] as? String {
+        case ParakeetCatalog.v2Variant?:
+            defaults.set(CohereCatalog.nanoVariant, forKey: defaultsKey)
+            return true
+        case nil: return true
+        default: return false
+        }
     }
 
     /// Before 1.1.1, "auto" and Auto Edit off were unsaved @AppStorage fallbacks. Persist them
@@ -139,6 +160,12 @@ enum ModelSelection {
         case "mixed": return "Hindi, Gujarati and English (experimental)"
         default: return GeneralSettingsTab.whisperLanguages.first { $0.code == code }?.name ?? code
         }
+    }
+
+    /// The spoken language after someone picks a general model. A Hindi language would keep routing to
+    /// its own model, so it becomes English rather than Detect automatically, which goes to Whisper Turbo.
+    static func languageAfterChoosingGeneralModel(current: String) -> String {
+        AIModel.availableModels.contains { $0.languageCode == current } ? defaultLanguage : current
     }
 
     /// The model to confirm before the spoken language changes, or nil to change it at once. A Hindi

@@ -26,7 +26,7 @@ final class ModelCatalogTests: XCTestCase {
         for old in ["openai_whisper-large-v3", ParakeetCatalog.v3Variant] {
             defaults.set(old, forKey: ModelSelection.defaultsKey)
             AIModel.migrateRemovedSelection(defaults)
-            XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), ParakeetCatalog.v2Variant)
+            XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), CohereCatalog.nanoVariant)
         }
         XCTAssertTrue(AIModel.removedVariantReplacements.values.allSatisfy { variant in
             AIModel.availableModels.contains { $0.variant == variant }
@@ -46,7 +46,8 @@ final class ModelCatalogTests: XCTestCase {
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .ultra).lastPathComponent,
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent,
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .v2).lastPathComponent,
-            "FluidAudio/Models/" + CohereCatalog.model.repo.folderName,
+            "FluidAudio/Models/" + CohereCatalog.model(for: CohereCatalog.variant).repo.folderName,
+            "FluidAudio/Models/" + CohereCatalog.model(for: CohereCatalog.nanoVariant).repo.folderName,
             "FluidAudio/Models/" + CtcModelVariant.ctc110m.repo.folderName,
         ]
         for path in paths {

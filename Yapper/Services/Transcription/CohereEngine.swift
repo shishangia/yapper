@@ -4,14 +4,18 @@ import Foundation
 
 enum CohereCatalog {
     static let variant = "cohere-transcribe-2.0"
-    static let model = CohereAsrConfig.Model.transcribe2
+    static let nanoVariant = "cohere-transcribe-2.0-nano"
     static let languages = Set(CohereAsrConfig.Language.allCases.map(\.rawValue))
-    /// The FP16 encoder, decoder, vocabulary and word timestamp heads `CoherePipeline` loads for 2.0.
+    /// The encoder, decoder, vocabulary and word timestamp heads `CoherePipeline` loads for 2.0 and 2.0 Nano.
     static let requiredFiles = ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps
+
+    static func model(for variant: String) -> CohereAsrConfig.Model {
+        variant == nanoVariant ? .transcribe2Nano : .transcribe2
+    }
 }
 
-/// Cohere Transcribe 2.0 through FluidAudio: the most accurate English model Yapper offers, with 13
-/// more languages. It ships in FP16 only (INT8 breaks it) and takes no word list.
+/// Cohere Transcribe 2.0 (FP16; INT8 breaks it) and 2.0 Nano (INT8 encoder) through FluidAudio. Neither
+/// takes a word list.
 @MainActor
 @Observable
 final class CohereEngine: SpeechToTextEngine {
@@ -33,10 +37,11 @@ final class CohereEngine: SpeechToTextEngine {
         isLoading = true
         loadingStage = "Loading Cohere model…"
         defer { isLoading = false; loadingStage = "" }
-        let directory = ModelStorage.cohereDirectory
+        let directory = ModelStorage.cohereDirectory(for: variant)
+        let model = CohereCatalog.model(for: variant)
         models = try await Task.detached(priority: .userInitiated) {
             try await CoherePipeline.loadModels(
-                encoderDir: directory, decoderDir: directory, vocabDir: directory, model: CohereCatalog.model)
+                encoderDir: directory, decoderDir: directory, vocabDir: directory, model: model)
         }.value
         currentModelVariant = variant
         isInitialized = true

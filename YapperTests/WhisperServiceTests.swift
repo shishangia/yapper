@@ -136,7 +136,7 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertTrue(turbo.supports(language: "hi"))
         XCTAssertTrue(turbo.supports(language: "mixed"))
         XCTAssertEqual(ModelStorage.whisperVariant(for: turbo.variant)?.description, "large-v3")
-        XCTAssertEqual(AIModel.availableModels.count, 6)
+        XCTAssertEqual(AIModel.availableModels.count, 7)
         let v2 = try XCTUnwrap(AIModel.availableModels.first { $0.variant == ParakeetCatalog.v2Variant })
         XCTAssertTrue(v2.isEnglishOnly)
         XCTAssertTrue(v2.supports(language: "en"))
@@ -168,6 +168,17 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertFalse(cohere.supports(language: "hi"))
         XCTAssertFalse(cohere.usesPreferredWords)
         XCTAssertNil(ModelStorage.tokenizerDirectory(for: cohere.variant))
+        // Yapper uses Nano for English only, so Detect automatically never reaches its language detection.
+        let nano = try XCTUnwrap(AIModel.availableModels.first { $0.variant == CohereCatalog.nanoVariant })
+        XCTAssertEqual(nano.engine, .cohere)
+        XCTAssertTrue(nano.isEnglishOnly)
+        XCTAssertTrue(nano.supports(language: "en"))
+        XCTAssertFalse(nano.supports(language: "auto"))
+        XCTAssertFalse(nano.supports(language: "fr"))
+        XCTAssertFalse(nano.usesPreferredWords)
+        XCTAssertEqual(CohereCatalog.model(for: nano.variant), .transcribe2Nano)
+        XCTAssertEqual(CohereCatalog.model(for: cohere.variant), .transcribe2)
+        XCTAssertNotEqual(ModelStorage.cohereDirectory(for: nano.variant), ModelStorage.cohereDirectory(for: cohere.variant))
         XCTAssertThrowsError(try TranscriptionManager.validate(variant: "", language: "auto"))
     }
 
@@ -399,7 +410,7 @@ final class WhisperServiceTests: XCTestCase {
         let (fresh, freshSuite) = try profile([:])
         defer { fresh.removePersistentDomain(forName: freshSuite) }
         XCTAssertEqual(fresh.string(forKey: "transcriptionLanguage"), "en")
-        XCTAssertEqual(ModelSelection.selectedVariant(fresh), ParakeetCatalog.v2Variant)
+        XCTAssertEqual(ModelSelection.selectedVariant(fresh), CohereCatalog.nanoVariant)
         XCTAssertTrue(fresh.bool(forKey: "enableAutoEdit"))
         XCTAssertNil(fresh.persistentDomain(forName: freshSuite)?["transcriptionLanguage"])
         // Finishing onboarding after the first launch must not turn a fresh install into an upgrader.
@@ -430,7 +441,12 @@ final class WhisperServiceTests: XCTestCase {
     func testSpokenLanguagePicksAModelThatSupportsIt() {
         let ultra = ParakeetCatalog.ultraVariant
         let v2 = ParakeetCatalog.v2Variant
-        XCTAssertEqual(AIModel.recommendedModel().variant, v2)
+        let nano = CohereCatalog.nanoVariant
+        XCTAssertEqual(AIModel.recommendedModel().variant, nano)
+        XCTAssertEqual(ModelSelection.resolvedVariant(nano, language: "en"), nano)
+        XCTAssertEqual(ModelSelection.resolvedVariant(nano, language: "auto"), "openai_whisper-large-v3-v20240930_turbo")
+        XCTAssertEqual(ModelSelection.resolvedVariant(nano, language: "fr"), ParakeetCatalog.ultraVariant)
+        XCTAssertEqual(ModelSelection.resolvedVariant(nano, language: "hinglish"), AIModel.hinglishVariant)
         XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "en"), v2)
         XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "auto"), "openai_whisper-large-v3-v20240930_turbo")
         XCTAssertEqual(ModelSelection.resolvedVariant(v2, language: "fr"), ultra)
@@ -466,7 +482,8 @@ final class WhisperServiceTests: XCTestCase {
             // 1.4.0 saved Hinglish for such an install; that cannot be told apart from a chosen Hinglish.
             if ran140 { defaults.set(true, forKey: "didKeepHinglishDefault") }
             if let stored { defaults.set(stored, forKey: "transcriptionLanguage") }
-            XCTAssertEqual(ModelSelection.registerDefaults(defaults, domain: suite), stored == nil)
+            // True for every case: with no saved model, the English default also changed to Nano.
+            XCTAssertTrue(ModelSelection.registerDefaults(defaults, domain: suite))
             XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), expected)
             XCTAssertEqual(defaults.persistentDomain(forName: suite)?["transcriptionLanguage"] as? String, stored)
             XCTAssertFalse(ModelSelection.registerDefaults(defaults, domain: suite))
@@ -475,7 +492,7 @@ final class WhisperServiceTests: XCTestCase {
     }
 
     func testEnglishUpgradeSelectsAndDownloadsTheEnglishModel() throws {
-        let v2 = ParakeetCatalog.v2Variant
+        let english = CohereCatalog.nanoVariant
         // 1.1.1 after using its implicit Hinglish model; a saved general model there marks a pre-1.1.1 install.
         let firstRelease: [String?] = [nil, "", AIModel.hinglishVariant]
         // 1.3.x, whose earlier launches saved the older migration flags.
@@ -492,13 +509,13 @@ final class WhisperServiceTests: XCTestCase {
                 defaults.set(true, forKey: "didRepairStrandedAutoLanguage")
             }
             let download = ModelSelection.migrateAtLaunch(defaults, domain: suite, hinglishReady: { true }, modelReady: { _ in false })
-            XCTAssertEqual(download, v2, "\(selection ?? "nil") \(later)")
+            XCTAssertEqual(download, english, "\(selection ?? "nil") \(later)")
             XCTAssertEqual(defaults.string(forKey: "transcriptionLanguage"), "en")
             XCTAssertTrue(defaults.bool(forKey: "enableAutoEdit"))
-            XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
+            XCTAssertEqual(ModelSelection.selectedVariant(defaults), english)
             // Once only: a later launch fetches nothing more, even after the person deletes the model.
             XCTAssertNil(ModelSelection.migrateAtLaunch(defaults, domain: suite, modelReady: { _ in false }))
-            XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
+            XCTAssertEqual(ModelSelection.selectedVariant(defaults), english)
         }
         // Nothing to fetch when the English model is already on this Mac.
         let suite = "Yapper-Hinglish-Upgrade-\(UUID().uuidString)"
@@ -506,7 +523,84 @@ final class WhisperServiceTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "hasCompletedOnboarding")
         XCTAssertNil(ModelSelection.migrateAtLaunch(defaults, domain: suite, modelReady: { _ in true }))
-        XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
+        XCTAssertEqual(ModelSelection.selectedVariant(defaults), english)
+    }
+
+    func testAutomaticParakeetV2PicksMoveToNanoOnce() throws {
+        let v2 = ParakeetCatalog.v2Variant
+        let nano = CohereCatalog.nanoVariant
+        func launch(selected: String?, language: String? = "en", earlier: Bool = true) throws -> (UserDefaults, String, String?) {
+            let suite = "Yapper-Nano-Default-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+            if earlier {
+                // A 1.4.1 install: every earlier migration already ran.
+                for flag in ["hasCompletedOnboarding", "didKeepLegacyLanguageDefaults", "didRepairStrandedAutoLanguage",
+                             "didKeepHinglishDefault", "didUseEnglishDefault"] { defaults.set(true, forKey: flag) }
+                if let language { defaults.set(language, forKey: "transcriptionLanguage") }
+                if let selected { defaults.set(selected, forKey: ModelSelection.defaultsKey) }
+            }
+            let download = ModelSelection.migrateAtLaunch(defaults, domain: suite, modelReady: { _ in false })
+            return (defaults, suite, download)
+        }
+
+        // 1.4.0 and 1.4.1 saved v2 when they picked it: it moves to Nano, which downloads at launch.
+        for language in ["en", nil, "fr"] as [String?] {
+            let (defaults, _, download) = try launch(selected: v2, language: language)
+            XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), nano)
+            XCTAssertEqual(download, ModelSelection.selectedVariant(defaults))
+        }
+        let (moved, movedSuite, _) = try launch(selected: v2)
+        XCTAssertEqual(ModelSelection.selectedVariant(moved), nano)
+        // Once only: v2 chosen from 1.4.2 on stays.
+        moved.set(v2, forKey: ModelSelection.defaultsKey)
+        XCTAssertNil(ModelSelection.migrateAtLaunch(moved, domain: movedSuite, modelReady: { _ in false }))
+        XCTAssertEqual(ModelSelection.selectedVariant(moved), v2)
+
+        // A model the person chose stays.
+        for chosen in [ParakeetCatalog.ultraVariant, CohereCatalog.variant, "openai_whisper-large-v3-v20240930_turbo"] {
+            let (defaults, _, download) = try launch(selected: chosen)
+            XCTAssertEqual(defaults.string(forKey: ModelSelection.defaultsKey), chosen)
+            XCTAssertNil(download)
+        }
+        // An install that never saved a model follows the registered default to Nano and fetches it.
+        let (unsaved, unsavedSuite, unsavedDownload) = try launch(selected: nil)
+        XCTAssertNil(unsaved.persistentDomain(forName: unsavedSuite)?[ModelSelection.defaultsKey])
+        XCTAssertEqual(ModelSelection.selectedVariant(unsaved), nano)
+        XCTAssertEqual(unsavedDownload, nano)
+        // A new install gets Nano and downloads it at its first dictation, as before.
+        let (fresh, _, freshDownload) = try launch(selected: nil, earlier: false)
+        XCTAssertEqual(ModelSelection.selectedVariant(fresh), nano)
+        XCTAssertNil(freshDownload)
+    }
+
+    func testWhisperTurboIsNeverTheEnglishDefault() {
+        func mac(_ ram: Int) -> DeviceCapability {
+            DeviceCapability(ramGB: ram, chip: .appleSilicon(generation: 1), chipName: "Apple M1",
+                performanceCoreCount: 4, hasNeuralEngine: true)
+        }
+        for ram in [2, 4, 8, 16, 32, 128] {
+            let model = AIModel.recommendedModel(for: mac(ram))
+            XCTAssertNotEqual(model.variant, "openai_whisper-large-v3-v20240930_turbo")
+            XCTAssertTrue(model.supports(language: "en"))
+            XCTAssertNil(model.languageCode)
+        }
+        // GitHub's Mac runners report 7 GB; every Apple Silicon Mac has at least 8.
+        XCTAssertEqual(AIModel.recommendedModel(for: mac(7)).variant, CohereCatalog.nanoVariant)
+        XCTAssertEqual(AIModel.recommendedModel(for: mac(4)).variant, CohereCatalog.nanoVariant)
+        XCTAssertEqual(AIModel.recommendedModel(for: mac(2)).variant, ParakeetCatalog.v2Variant)
+    }
+
+    func testChoosingAGeneralModelOnAHindiLanguageSwitchesToEnglish() {
+        for hindi in [ModelSelection.hinglishLanguage, ModelSelection.hindiEnglishLanguage] {
+            let language = ModelSelection.languageAfterChoosingGeneralModel(current: hindi)
+            XCTAssertEqual(language, "en")
+            // The picked model is used, not Whisper Turbo through Detect automatically.
+            XCTAssertEqual(ModelSelection.resolvedVariant(ParakeetCatalog.v2Variant, language: language), ParakeetCatalog.v2Variant)
+        }
+        for other in ["en", "auto", "fr", "hi"] {
+            XCTAssertEqual(ModelSelection.languageAfterChoosingGeneralModel(current: other), other)
+        }
     }
 
     func testHindiModelsAskBeforeSwitching() throws {
@@ -557,7 +651,7 @@ final class WhisperServiceTests: XCTestCase {
 
         let (stranded, strandedSuite) = try profile(selected: nil, hinglishReady: true)
         XCTAssertEqual(stranded.string(forKey: "transcriptionLanguage"), "en")
-        XCTAssertEqual(ModelSelection.selectedVariant(stranded), ParakeetCatalog.v2Variant)
+        XCTAssertEqual(ModelSelection.selectedVariant(stranded), CohereCatalog.nanoVariant)
         XCTAssertFalse(stranded.bool(forKey: "enableAutoEdit"))
         // One time only: a later explicit Auto choice is kept.
         stranded.set("auto", forKey: "transcriptionLanguage")
@@ -566,7 +660,7 @@ final class WhisperServiceTests: XCTestCase {
 
         let (empty, _) = try profile(selected: "", hinglishReady: true)
         XCTAssertEqual(empty.string(forKey: "transcriptionLanguage"), "en")
-        XCTAssertEqual(ModelSelection.selectedVariant(empty), ParakeetCatalog.v2Variant)
+        XCTAssertEqual(ModelSelection.selectedVariant(empty), CohereCatalog.nanoVariant)
         XCTAssertEqual(try profile(selected: nil, hinglishReady: false).0.string(forKey: "transcriptionLanguage"), "auto")
         XCTAssertEqual(try profile(selected: AIModel.hinglishVariant, hinglishReady: true).0.string(forKey: "transcriptionLanguage"), "auto")
         let (general, _) = try profile(selected: "openai_whisper-large-v3-v20240930_turbo", hinglishReady: true)

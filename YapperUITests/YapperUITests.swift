@@ -82,27 +82,30 @@ final class YapperUITests: XCTestCase {
             app.launch()
             openDashboard()
             XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 10))
-            let pid = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.shishangia.yapper.dev").first?.processIdentifier)
-            let element = AXUIElementCreateApplication(pid)
-            var windows: CFTypeRef?
-            AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windows)
-            if let window = (windows as? [AXUIElement])?.first {
-                var size = CGSize(width: 900, height: 720)
-                AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
-            }
+            resizeMainWindow(app, width: 900)
             app.buttons["sidebar.settings"].click(); app.buttons["settings.tab.models"].click()
             XCTAssertTrue(app.descendants(matching: .any)["model.metric.speed.parakeet-ultra"].waitForExistence(timeout: 5))
             capture(app.windows.firstMatch, name: "\(appearance) model comparison narrow")
-            if let window = (windows as? [AXUIElement])?.first {
-                var size = CGSize(width: 1200, height: 800)
-                AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
-            }
+            app.buttons["sidebar.home"].click()
+            capture(app.windows.firstMatch, name: "\(appearance) home narrow")
+            app.buttons["sidebar.settings"].click()
+            resizeMainWindow(app, width: 1200)
             capture(app.windows.firstMatch, name: "\(appearance) model comparison wide")
-            for route in ["transcribeAudio", "dictionary", "settings"] {
+            for route in ["home", "transcribeAudio", "history", "dictionary", "settings"] {
                 app.buttons["sidebar.\(route)"].click()
                 capture(app.windows.firstMatch, name: "\(appearance) \(route)")
             }
-            app.buttons["settings.tab.general"].click()
+            for tab in ["permissions", "general"] {
+                app.buttons["settings.tab.\(tab)"].click()
+                capture(app.windows.firstMatch, name: "\(appearance) settings \(tab)")
+            }
+            // Scroll the settings content, not the sidebar.
+            let content = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6))
+            for part in ["middle", "bottom"] {
+                content.scroll(byDeltaX: 0, deltaY: -700)
+                capture(app.windows.firstMatch, name: "\(appearance) settings general \(part)")
+            }
+            content.scroll(byDeltaX: 0, deltaY: 3000)
             let language = app.popUpButtons["Speech language"]
             XCTAssertTrue(language.waitForExistence(timeout: 5))
             language.click()
@@ -122,6 +125,7 @@ final class YapperUITests: XCTestCase {
                 })
             capture(popup, name: "\(appearance) menu popup")
             app.buttons["menu.open"].click()
+            // Settings > Audio is left out: listing input devices asks a freshly built app for the microphone.
             app.terminate()
             for phase in ["idle", "recording", "processing", "warming"] {
                 app.launchArguments = ["--uitesting", "-ApplePersistenceIgnoreState", "YES", "-appTheme", appearance,
@@ -138,6 +142,40 @@ final class YapperUITests: XCTestCase {
                 app.terminate()
             }
             app.launchEnvironment.removeValue(forKey: "YAPPER_RECORDER_PREVIEW")
+        }
+    }
+
+    /// Every model card at a narrow and a wide window, so a card that changes layout or width shows up.
+    @MainActor
+    func testEveryModelCardSharesTheSameLayout() throws {
+        for appearance in ["Light", "Dark"] {
+            let app = XCUIApplication()
+            addTeardownBlock { @MainActor in app.terminate() }
+            app.launchArguments = ["--uitesting", "-ApplePersistenceIgnoreState", "YES", "-appTheme", appearance,
+                "-selectedModelVariant", "cohere-transcribe-2.0-nano", "-transcriptionLanguage", "en"]
+            app.launch()
+            openDashboard()
+            XCTAssertTrue(app.buttons["sidebar.settings"].waitForExistence(timeout: 10))
+            app.buttons["sidebar.settings"].click()
+            app.buttons["settings.tab.models"].click()
+            let variants = ["cohere-transcribe-2.0-nano", "parakeet-tdt-0.6b-v2", "cohere-transcribe-2.0", "parakeet-ultra", "openai_whisper-large-v3-v20240930_turbo",
+                "trelis_whisper-hinglish-tara", "oriserve_whisper-hindi2hinglish-apex"]
+            let cards = variants.map { app.descendants(matching: .any)["model.\($0)"] }
+            XCTAssertTrue(cards[0].waitForExistence(timeout: 5))
+            for width in [900, 1200] {
+                resizeMainWindow(app, width: CGFloat(width))
+                let list = app.scrollViews["aiModels"]
+                list.scroll(byDeltaX: 0, deltaY: 2000)
+                capture(app.windows.firstMatch, name: "\(appearance) \(width) models top")
+                list.scroll(byDeltaX: 0, deltaY: -800)
+                capture(app.windows.firstMatch, name: "\(appearance) \(width) models middle")
+                list.scroll(byDeltaX: 0, deltaY: -2000)
+                capture(app.windows.firstMatch, name: "\(appearance) \(width) models bottom")
+                // Every card spans the list's full width.
+                let widths = Dictionary(uniqueKeysWithValues: zip(variants, cards.map { Int($0.frame.width.rounded()) }))
+                XCTAssertEqual(Set(widths.values).count, 1, "Card widths differ at \(width): \(widths)")
+            }
+            app.terminate()
         }
     }
 
@@ -194,6 +232,16 @@ final class YapperUITests: XCTestCase {
             XCTAssertEqual(conversationLanguage.value as? String, "English")
             app.terminate()
         }
+    }
+
+    /// Drags the dashboard window's right edge to the given width. The runner cannot set window
+    /// sizes through Accessibility, so this uses the pointer like a person would.
+    @MainActor
+    private func resizeMainWindow(_ app: XCUIApplication, width: CGFloat) {
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
+        edge.click(forDuration: 0.3, thenDragTo: edge.withOffset(CGVector(dx: width - window.frame.width, dy: 0)))
+        XCTAssertEqual(window.frame.width, width, accuracy: 4)
     }
 
     @MainActor

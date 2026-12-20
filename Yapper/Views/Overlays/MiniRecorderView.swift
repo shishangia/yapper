@@ -567,9 +567,7 @@ struct MiniRecorderView: View {
                     LanguageSwitchPrompt.shared.pick(code) { transcriptionLanguage = code }
                 } else {
                     selectedModel = model.variant
-                    if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {
-                        transcriptionLanguage = "auto"
-                    }
+                    transcriptionLanguage = ModelSelection.languageAfterChoosingGeneralModel(current: transcriptionLanguage)
                 }
                 transcription.warmSelectedModel()
             } label: {

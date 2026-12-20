@@ -1,10 +1,10 @@
 import XCTest
 @testable import Yapper
 
-/// Opt-in: downloads the Parakeet models through the app's own download and load code, then
-/// dictates and transcribes a conversation from a spoken clip. Models land in the test's
-/// temporary store, so each run downloads them again (about 1.3 GB). YAPPER_SMOKE_VARIANT picks
-/// one model, such as cohere-transcribe-2.0 (4.3 GB).
+/// Opt-in: downloads the English default (Cohere Transcribe 2.0 Nano) and the Parakeet models through
+/// the app's own download and load code, then dictates and transcribes a conversation from a spoken
+/// clip. Models land in the test's temporary store, so each run downloads them again (about 1.9 GB).
+/// YAPPER_SMOKE_VARIANT picks one model, such as cohere-transcribe-2.0 (4.3 GB).
 ///
 ///     YAPPER_MODEL_DOWNLOAD_TESTS=1 YAPPER_SPEECH_FIXTURE=/path/clip.wav \
 ///     YAPPER_SPEECH_EXPECTED=tomorrow,afternoon bash scripts/test.sh
@@ -23,7 +23,7 @@ final class EnglishModelSmokeTests: XCTestCase {
         defaults.set(wordList.split(separator: ",").joined(separator: "\n"), forKey: DictationPreferences.preferredWordsKey)
         defer { defaults.set(savedWords, forKey: DictationPreferences.preferredWordsKey) }
         let variants = environment["YAPPER_SMOKE_VARIANT"].map { [$0] }
-            ?? [ParakeetCatalog.v2Variant, ParakeetCatalog.ultraVariant]
+            ?? [CohereCatalog.nanoVariant, ParakeetCatalog.v2Variant, ParakeetCatalog.ultraVariant]
         for variant in variants {
             try await ModelDownloadService.shared.downloadAndWait(variant: variant) { _ in }
             XCTAssertTrue(ModelStorage.transcriptionModelReady(variant), variant)
@@ -39,8 +39,13 @@ final class EnglishModelSmokeTests: XCTestCase {
                     audioFile: audio, variant: variant, language: "en") { _ in }
             }
             XCTAssertTrue(words.contains { $0.hasReliableTiming }, "\(variant) returned no word timings")
-            print(String(format: "MODEL-SMOKE %@ load %.1fs first %.2fs warm %.2fs: %@", variant,
-                first.timing.modelPreparation, first.timing.inference, output.timing.inference, output.text))
+            let summary = String(format: "MODEL-SMOKE %@ load %.1fs first %.2fs warm %.2fs: %@", variant,
+                first.timing.modelPreparation, first.timing.inference, output.timing.inference, output.text)
+            print(summary)
+            let attachment = XCTAttachment(string: summary)
+            attachment.name = "MODEL-SMOKE \(variant)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
     }
 }

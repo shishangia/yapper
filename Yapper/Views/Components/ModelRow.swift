@@ -23,16 +23,10 @@ struct ModelRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 16) {
-                    modelSummary
-                    Spacer(minLength: 12)
-                    actions.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    modelSummary
-                    actions
-                }
+            // The description wraps beside the actions, so every card keeps the same layout and full width.
+            HStack(alignment: .top, spacing: 16) {
+                modelSummary.frame(maxWidth: .infinity, alignment: .leading)
+                actions.fixedSize()
             }
 
             HStack(spacing: 24) {
@@ -205,7 +199,7 @@ struct ModelRow: View {
         Task { @MainActor in
             _ = await downloadService.deleteModel(variant: model.variant)
             if selectedModel == model.variant { selectedModel = ModelSelection.none }
-            if model.languageCode == transcriptionLanguage { transcriptionLanguage = "auto" }
+            if model.languageCode == transcriptionLanguage { transcriptionLanguage = ModelSelection.defaultLanguage }
             isDeletingModel = false
         }
     }
@@ -215,9 +209,7 @@ struct ModelRow: View {
             LanguageSwitchPrompt.shared.pick(code) { transcriptionLanguage = code }
         } else {
             selectedModel = model.variant
-            if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {
-                transcriptionLanguage = "auto"
-            }
+            transcriptionLanguage = ModelSelection.languageAfterChoosingGeneralModel(current: transcriptionLanguage)
         }
         transcription.warmSelectedModel()
     }
