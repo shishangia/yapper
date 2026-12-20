@@ -238,7 +238,11 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
             var index = result.Text.IndexOf(text, offset, StringComparison.Ordinal);
             if (index < 0 || text.Length == 0) continue;
             var start = i < result.Timestamps.Length ? result.Timestamps[i] : 0;
-            var end = i < result.Durations.Length ? start + result.Durations[i] : start;
+            // sherpa-onnx reports zero durations for this Parakeet export, which left every word without a
+            // speaker; a token then lasts until the next one starts, at most 0.5 s.
+            var next = i + 1 < result.Timestamps.Length ? result.Timestamps[i + 1] : start + .08f;
+            var end = result.Durations is { } durations && i < durations.Length && durations[i] > 0
+                ? start + durations[i] : Math.Min(next, start + .5f);
             if (index > offset) words.Add(new(result.Text[offset..index], start, end, false));
             words.Add(new(text, start, end, end > start));
             offset = index + text.Length;
