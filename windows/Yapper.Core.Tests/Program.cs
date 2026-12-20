@@ -153,7 +153,7 @@ var tests = new (string Name, Action Run)[]
         var preferences = JsonSerializer.Deserialize<Preferences>("{\"SelectedModel\":\"whisper-small\"}")!;
         Equal("System", preferences.Theme); True(preferences.AutoCheckUpdates); True(!preferences.IncludeTimestamps);
         Equal("en", preferences.Language);
-        Equal("en", new Preferences().Language); Equal("parakeet-ultra", new Preferences().SelectedModel); True(new Preferences().AutoEdit);
+        Equal("en", new Preferences().Language); Equal("parakeet-v3-2026-12", new Preferences().SelectedModel); True(new Preferences().AutoEdit);
         var explicitChoices = JsonSerializer.Deserialize<Preferences>("{\"Language\":\"auto\",\"AutoEdit\":false}")!;
         Equal("auto", explicitChoices.Language); True(!explicitChoices.AutoEdit);
         WithLibrary(root =>

@@ -96,7 +96,7 @@ try {
     $saved = Get-Content (Join-Path $testRoot 'library.json') -Raw | ConvertFrom-Json
     if ($saved.Preferences.Theme -ne 'Dark') { throw 'Theme did not persist' }
     if ($saved.Preferences.Language -ne 'en') { throw "New library did not default to English: $($saved.Preferences.Language)" }
-    if ($saved.Preferences.SelectedModel -ne 'parakeet-ultra') { throw "New library did not default to Parakeet Ultra: $($saved.Preferences.SelectedModel)" }
+    if ($saved.Preferences.SelectedModel -ne 'parakeet-v3-2026-12') { throw "New library did not default to Parakeet: $($saved.Preferences.SelectedModel)" }
     if (!$saved.Preferences.AutoEdit) { throw 'New library did not enable local dictation cleanup' }
     Select-Page 'sidebar.history'
     $entry = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
