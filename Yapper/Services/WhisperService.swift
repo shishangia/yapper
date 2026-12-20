@@ -427,6 +427,12 @@ class WhisperService {
         return output
     }
 
+    /// An all-zero recording means a muted or wrong input, not a quiet speaker (an idea from Handy).
+    nonisolated static func isDigitalSilence(_ url: URL) async -> Bool {
+        let samples = try? await Task.detached(priority: .userInitiated) { try AudioConverter().resampleAudioFile(url) }.value
+        return samples.map { !$0.isEmpty && $0.allSatisfy { $0 == 0 } } ?? false
+    }
+
     static func conversationDecodingOptions(wordTimestamps: Bool = true) -> DecodingOptions {
         var options = DecodingOptions()
         options.task = .transcribe

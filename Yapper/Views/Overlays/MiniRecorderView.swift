@@ -695,7 +695,11 @@ struct MiniRecorderView: View {
             if job.isPresented { statusMessage = "Transcribing…" }
             let output = try await transcription.transcribeDetailed(audioFile: url, variant: snapshot.model, language: snapshot.language)
             let text = DictationPunctuation.apply(to: output.text, enabled: true)
-            guard !text.isEmpty else { showError("No speech detected", for: snapshot); return }
+            guard !text.isEmpty else {
+                let silent = await WhisperService.isDigitalSilence(url)
+                showError(silent ? "Microphone sent only silence" : "No speech detected", for: snapshot)
+                return
+            }
             let duration = await getAudioDuration(url: url)
             let modelName = AIModel.availableModels.first(where: { $0.variant == snapshot.model })?.name ?? snapshot.model
             HistoryService.shared.addItem(transcript: text, duration: duration, audioFileURL: url,

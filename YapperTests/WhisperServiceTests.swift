@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import FluidAudio
 import WhisperKit
@@ -274,6 +275,25 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(Double(trimmed.count) / Double(rate), 0.6 + 1 + 0.6 + 1 + 1 + 1 + 0.6, accuracy: 0.05)
         XCTAssertEqual(WhisperService.trimmingLongSilences(hush(5)), hush(5), "audio with no speech passes through")
         XCTAssertEqual(WhisperService.trimmingLongSilences(tone(2)), tone(2))
+    }
+
+    func testDigitalSilenceIsToldApartFromQuietSpeech() async throws {
+        func file(_ sample: (Int) -> Float) throws -> URL {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000))
+            buffer.frameLength = 16000
+            for index in 0..<16000 { buffer.floatChannelData![0][index] = sample(index) }
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+            addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+            return url
+        }
+        let muted = await WhisperService.isDigitalSilence(try file { _ in 0 })
+        XCTAssertTrue(muted)
+        let quiet = await WhisperService.isDigitalSilence(try file { 0.0005 * sin(Float($0)) })
+        XCTAssertFalse(quiet)
+        let missing = await WhisperService.isDigitalSilence(URL(fileURLWithPath: "/nonexistent.wav"))
+        XCTAssertFalse(missing)
     }
 
     func testDictationPunctuationIsConservativeAndOptional() {
