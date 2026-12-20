@@ -30,8 +30,9 @@ class ParakeetEngine: SpeechToTextEngine {
     var currentModelVariant = ""
     private var manager: AsrManager?
     private var preferredWords: [String] = []
+    private var keywordModels: CtcModels?
+    private var vocabulary: (words: [String], session: VocabularyBoostingSession)?
     private init() {}
-    /// v3-family models (Ultra) bias decoding toward these words; FluidAudio skips terms under three letters.
     func setPreferredWords(_ words: [String]) { preferredWords = words }
 
     func loadModel(variant: String) async throws {
@@ -59,6 +60,8 @@ class ParakeetEngine: SpeechToTextEngine {
     func unload() async {
         await manager?.cleanup()
         manager = nil
+        keywordModels = nil
+        vocabulary = nil
         isInitialized = false
         currentModelVariant = ""
     }
@@ -72,7 +75,6 @@ class ParakeetEngine: SpeechToTextEngine {
             do { for try await value in stream { progress(value) } } catch {}
         }
         defer { updates.cancel() }
-        await manager.setCustomVocabulary(preferredWords.map { CustomVocabularyTerm(text: $0) })
         var state = try TdtDecoderState(decoderLayers: ParakeetCatalog.version(for: currentModelVariant).decoderLayers)
         let result = try await manager.transcribe(audioFile, decoderState: &state, language: Language(rawValue: language))
         progress(1)
@@ -80,7 +82,35 @@ class ParakeetEngine: SpeechToTextEngine {
     }
 
     func transcribe(audioFile: URL, language: String) async throws -> String {
-        try await result(audioFile: audioFile, language: language) { _ in }.text
+        let result = try await result(audioFile: audioFile, language: language) { _ in }
+        guard ["en", "auto"].contains(language), let session = await vocabularySession() else { return result.text }
+        let samples = try await Task.detached(priority: .userInitiated) {
+            try AudioConverter().resampleAudioFile(audioFile)
+        }.value
+        return await session.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: samples)?.text
+            ?? result.text
+    }
+
+    /// Preferred words correct English text after decoding: FluidAudio's English CTC keyword spotter
+    /// checks each word against the audio and replaces only close matches the audio supports. On a 9.6
+    /// minute dictation (2026-12-17) this fixed most listed names; decode-time bias barely moved them.
+    private func vocabularySession() async -> VocabularyBoostingSession? {
+        guard !preferredWords.isEmpty, ModelStorage.keywordModelsReady else { return nil }
+        if let vocabulary, vocabulary.words == preferredWords { return vocabulary.session }
+        do {
+            let models: CtcModels
+            if let keywordModels { models = keywordModels } else {
+                models = try await CtcModels.load(from: ModelStorage.keywordModelDirectory)
+                keywordModels = models
+            }
+            let context = CustomVocabularyContext(terms: preferredWords.map { CustomVocabularyTerm(text: $0) })
+            let session = try await VocabularyBoostingSession(vocabulary: context, ctcModels: models)
+            vocabulary = (preferredWords, session)
+            return session
+        } catch {
+            print("Preferred words unavailable for Parakeet: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     func transcribeConversation(audioFile: URL, language: String, wordTimestamps: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationWord] {

@@ -149,7 +149,9 @@ final class ModelDownloadService: ObservableObject {
             if AIModel.engineKind(for: variant) == .parakeet {
                 let version = ParakeetCatalog.version(for: variant)
                 _ = try await AsrModels.download(to: ModelStorage.parakeetCacheDirectory(for: version),
-                    version: version, progressHandler: { progress($0.fractionCompleted) })
+                    version: version, progressHandler: { progress($0.fractionCompleted * 0.85) })
+                try await CtcModels.download(to: ModelStorage.keywordModelDirectory,
+                    progressHandler: { progress(0.85 + $0.fractionCompleted * 0.15) })
             } else if AIModel.engineKind(for: variant) == .cohere {
                 try await ModelHub.download(CohereCatalog.model.repo, to: ModelStorage.fluidAudioModelsDir,
                     progressHandler: { progress($0.fractionCompleted) })

@@ -45,6 +45,7 @@ final class ModelCatalogTests: XCTestCase {
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent,
             "FluidAudio/Models/" + AsrModels.defaultCacheDirectory(for: .v2).lastPathComponent,
             "FluidAudio/Models/" + CohereCatalog.model.repo.folderName,
+            "FluidAudio/Models/" + CtcModelVariant.ctc110m.repo.folderName,
         ]
         for path in paths {
             try FileManager.default.createDirectory(at: base.appendingPathComponent(path), withIntermediateDirectories: true)

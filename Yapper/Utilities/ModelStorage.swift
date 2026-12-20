@@ -30,7 +30,7 @@ enum ModelStorage {
         guard let model = AIModel.availableModels.first(where: { $0.variant == variant }) else { return false }
         if model.engine == .parakeet {
             let version = ParakeetCatalog.version(for: variant)
-            return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version)
+            return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version) && keywordModelsReady
         }
         if model.engine == .cohere { return cohereModelReady(at: cohereDirectory) }
         guard let tokenizer = tokenizerDirectory(for: variant) else { return false }
@@ -70,6 +70,13 @@ enum ModelStorage {
     static var fluidAudioModelsDir: URL {
         whisperKitBase.appendingPathComponent("FluidAudio/Models", isDirectory: true)
     }
+
+    /// FluidAudio's English CTC model, which checks preferred words against the audio for Parakeet.
+    static var keywordModelDirectory: URL {
+        fluidAudioModelsDir.appendingPathComponent(CtcModelVariant.ctc110m.repo.folderName, isDirectory: true)
+    }
+
+    static var keywordModelsReady: Bool { CtcModels.modelsExist(at: keywordModelDirectory) }
 
     /// `ModelHub.download` places the repo's `q8/` folder here.
     static var cohereDirectory: URL {
