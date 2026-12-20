@@ -141,26 +141,77 @@ public static class Alignment
 {
     public static Transcript Align(IReadOnlyList<SpeechWord> words, IReadOnlyList<SpeakerTurn> turns, bool detect, bool single = false)
     {
+        var assigned = detect && !single
+            ? Speakers(words, turns.Where(t => double.IsFinite(t.Start) && double.IsFinite(t.End) && t.End > t.Start).ToList())
+            : new string?[words.Count];
         var names = new Dictionary<string, string>();
         var segments = new List<TranscriptSegment>();
-        foreach (var word in words.Where(w => w.Text.Length > 0))
+        for (var index = 0; index < words.Count; index++)
         {
+            var word = words[index];
+            if (word.Text.Length == 0) continue;
             var start = double.IsFinite(word.Start) ? Math.Max(0, word.Start) : segments.LastOrDefault()?.End ?? 0;
             var end = double.IsFinite(word.End) ? Math.Max(start, word.End) : start;
             string? speaker = single && detect ? "1" : null;
-            if (detect && !single && word.Reliable && end > start)
-            {
-                var intersecting = turns.Where(t => double.IsFinite(t.Start) && double.IsFinite(t.End) && Math.Min(t.End, end) > Math.Max(t.Start, start)).ToList();
-                var candidates = intersecting.Select(t => t.SpeakerId).Distinct().ToArray();
-                if (candidates.Length == 1 && intersecting.Any(t => t.Start <= start + .05 && t.End >= end - .05))
-                {
-                    if (!names.TryGetValue(candidates[0], out speaker)) names[candidates[0]] = speaker = (names.Count + 1).ToString();
-                }
-            }
+            if (assigned[index] is { } candidate && !names.TryGetValue(candidate, out speaker))
+                names[candidate] = speaker = (names.Count + 1).ToString();
             if (segments.Count > 0 && segments[^1].SpeakerId == speaker && start >= segments[^1].Start && start - segments[^1].End <= 1)
                 segments[^1] = segments[^1] with { Text = segments[^1].Text + word.Text, End = Math.Max(end, segments[^1].End) };
             else segments.Add(new(segments.Count, start, end, word.Text, speaker));
         }
         return new() { Segments = segments, SpeakerDetectionRequested = detect };
+    }
+
+    /// The Mac rule (ConversationAlignment.speakers): the speaker whose turns overlap a word most, else the
+    /// nearest turn within 1 s. In overlap the previous speaker keeps the word, and one or two words under
+    /// 0.6 s inside the other speaker's flow are relabelled. Sub-word tokens share their word's speaker.
+    private static string?[] Speakers(IReadOnlyList<SpeechWord> words, List<SpeakerTurn> turns)
+    {
+        var groups = new List<(List<int> Indices, double Start, double End)>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            var word = words[i];
+            if (word.Text.Length == 0 || !word.Reliable || !double.IsFinite(word.Start) || !double.IsFinite(word.End) || word.End <= word.Start) continue;
+            // A token without leading space continues its word; scripts without spaces fall back to ~1 s pieces.
+            if (groups.Count > 0 && !char.IsWhiteSpace(word.Text[0]) && groups[^1].Indices[^1] == i - 1 && word.Start - groups[^1].Start <= 1)
+            {
+                var last = groups[^1];
+                last.Indices.Add(i);
+                groups[^1] = (last.Indices, last.Start, Math.Max(last.End, word.End));
+            }
+            else groups.Add(([i], word.Start, word.End));
+        }
+        var labels = new List<string?>();
+        foreach (var group in groups)
+        {
+            var overlap = new Dictionary<string, double>();
+            foreach (var turn in turns)
+            {
+                var shared = Math.Min(turn.End, group.End) - Math.Max(turn.Start, group.Start);
+                if (shared > 0) overlap[turn.SpeakerId] = overlap.GetValueOrDefault(turn.SpeakerId) + shared;
+            }
+            var previous = labels.LastOrDefault(l => l is not null);
+            if (overlap.Count > 1 && previous is not null && overlap.ContainsKey(previous)) labels.Add(previous);
+            else if (overlap.Count > 0) labels.Add(overlap.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).First().Key);
+            else labels.Add(turns.Select(t => (t.SpeakerId, Gap: Math.Max(Math.Max(t.Start - group.End, group.Start - t.End), 0)))
+                .Where(t => t.Gap <= 1).OrderBy(t => t.Gap).ThenBy(t => t.SpeakerId, StringComparer.Ordinal)
+                .Select(t => t.SpeakerId).FirstOrDefault());
+        }
+        var labelled = Enumerable.Range(0, labels.Count).Where(i => labels[i] is not null).ToList();
+        for (var position = 1; position < labelled.Count;)
+        {
+            var count = labelled.Skip(position).TakeWhile(i => labels[i] == labels[labelled[position]]).Count();
+            var after = position + count;
+            var (first, last) = (groups[labelled[position]], groups[labelled[after - 1]]);
+            // A reply set off by pauses is a real turn, not a flip inside a phrase.
+            if (count <= 2 && after < labelled.Count && labels[labelled[position - 1]] == labels[labelled[after]]
+                && last.End - first.Start < .6 && first.Start - groups[labelled[position - 1]].End < .5
+                && groups[labelled[after]].Start - last.End < .5)
+                for (var k = position; k < after; k++) labels[labelled[k]] = labels[labelled[position - 1]];
+            position = after;
+        }
+        var result = new string?[words.Count];
+        for (var g = 0; g < groups.Count; g++) foreach (var i in groups[g].Indices) result[i] = labels[g];
+        return result;
     }
 }
