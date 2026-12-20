@@ -85,7 +85,7 @@ struct AIModel: Identifiable, Equatable {
             speed: 8.5,
             accuracy: 9.7,
             expectedSizeBytes: 450_000_000,
-            minimumRAMGB: 8,
+            minimumRAMGB: 4,
             engine: .cohere,
             englishOnlyOverride: true
         ),
@@ -241,8 +241,8 @@ struct AIModel: Identifiable, Equatable {
     /// The English default, set by hand rather than ranked from a benchmark. On Shivam's 144 dictations
     /// (2026-12-20) Cohere Transcribe 2.0 Nano made 2.18% word errors against 3.19% for Parakeet TDT v2, and
     /// Whisper Turbo was the worst English option there and dropped text, so Turbo is never the default.
-    /// Parakeet TDT v2 covers a Mac too small for Nano; Hindi and Hinglish get their own model through
-    /// the spoken-language setting.
+    /// Nano peaks at 0.38 GB; Parakeet TDT v2 is the fallback should it not fit. Hindi and Hinglish get
+    /// their own model through the spoken-language setting.
     static let englishDefaults = [CohereCatalog.nanoVariant, ParakeetCatalog.v2Variant]
 
     static func recommendedModel(for capability: DeviceCapability = .current) -> AIModel {

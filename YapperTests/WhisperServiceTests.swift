@@ -579,14 +579,16 @@ final class WhisperServiceTests: XCTestCase {
             DeviceCapability(ramGB: ram, chip: .appleSilicon(generation: 1), chipName: "Apple M1",
                 performanceCoreCount: 4, hasNeuralEngine: true)
         }
-        for ram in [4, 8, 16, 32, 128] {
+        for ram in [2, 4, 8, 16, 32, 128] {
             let model = AIModel.recommendedModel(for: mac(ram))
             XCTAssertNotEqual(model.variant, "openai_whisper-large-v3-v20240930_turbo")
             XCTAssertTrue(model.supports(language: "en"))
             XCTAssertNil(model.languageCode)
         }
-        XCTAssertEqual(AIModel.recommendedModel(for: mac(8)).variant, CohereCatalog.nanoVariant)
-        XCTAssertEqual(AIModel.recommendedModel(for: mac(4)).variant, ParakeetCatalog.v2Variant)
+        // GitHub's Mac runners report 7 GB; every Apple Silicon Mac has at least 8.
+        XCTAssertEqual(AIModel.recommendedModel(for: mac(7)).variant, CohereCatalog.nanoVariant)
+        XCTAssertEqual(AIModel.recommendedModel(for: mac(4)).variant, CohereCatalog.nanoVariant)
+        XCTAssertEqual(AIModel.recommendedModel(for: mac(2)).variant, ParakeetCatalog.v2Variant)
     }
 
     func testChoosingAGeneralModelOnAHindiLanguageSwitchesToEnglish() {
