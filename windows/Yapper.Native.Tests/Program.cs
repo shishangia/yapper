@@ -69,5 +69,7 @@ if (reused.SpeakerDetectionSeconds <= 0 || reused.SpeakerDetectionSeconds > mult
 var canceled = new CancellationTokenSource(); canceled.Cancel();
 try { await service.Transcribe(samples, model, "en", false, false, progress, canceled.Token); throw new Exception("Cancellation ignored"); }
 catch (OperationCanceledException) { }
+// Passage timings and labels, so a conversation without speaker labels can be traced in the CI log.
+Console.WriteLine($"{model.Id} passages: " + string.Join(" | ", multi.Segments.Take(8).Select(s => $"{s.Start:F2}-{s.End:F2} [{s.SpeakerId ?? "-"}] {s.Text.Trim()}")));
 var peak = Process.GetCurrentProcess().PeakWorkingSet64;
 Console.WriteLine($"PASS native {model.Id}; {multi.Segments.Count} passages; {multi.SpeakerIds.Count()} speaker labels; resident processor reused; inference {reused.InferenceSeconds:F2}s; {clock.Elapsed.TotalSeconds:F1}s total; peak working set {(peak > 0 ? (peak / 1024 / 1024) + " MiB" : "unavailable on this platform")}");
