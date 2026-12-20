@@ -235,6 +235,8 @@ public sealed class SpeechService(ModelStore models, TimeProvider? timeProvider 
         for (var i = 0; i < result.Tokens.Length; i++)
         {
             var text = result.Tokens[i].Replace('▁', ' ');
+            // Text drops the first word's leading space, which otherwise split "Hello" into an unlabelled "H".
+            if (offset == 0) text = text.TrimStart();
             var index = result.Text.IndexOf(text, offset, StringComparison.Ordinal);
             if (index < 0 || text.Length == 0) continue;
             var start = i < result.Timestamps.Length ? result.Timestamps[i] : 0;

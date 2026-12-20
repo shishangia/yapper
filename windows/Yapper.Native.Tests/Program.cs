@@ -60,6 +60,7 @@ if (string.IsNullOrWhiteSpace(multi.PlainText) || multi.Warning is not null) thr
 // Passage timings and labels, so a conversation without speaker labels can be traced in the CI log.
 Console.WriteLine($"{model.Id} passages: " + string.Join(" | ", multi.Segments.Take(8).Select(s => $"{s.Start:F2}-{s.End:F2} [{s.SpeakerId ?? "-"}] {s.Text.Trim()}")));
 if (!multi.SpeakerIds.Any()) throw new Exception("No passage got a speaker label.");
+if (model.Id.StartsWith("parakeet") && multi.Segments.Any(s => s.SpeakerId is null)) throw new Exception("A Parakeet passage has no speaker label.");
 // The CI clip says "... meet tomorrow afternoon ..."; Parakeet runs exactly what new installs dictate with.
 if (model.Id.StartsWith("parakeet") && !multi.PlainText.Contains("tomorrow", StringComparison.OrdinalIgnoreCase))
     throw new Exception("Parakeet missed a clear word: " + multi.PlainText);
