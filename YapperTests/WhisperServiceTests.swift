@@ -509,6 +509,37 @@ final class WhisperServiceTests: XCTestCase {
         XCTAssertEqual(ModelSelection.selectedVariant(defaults), v2)
     }
 
+    func testHindiModelsAskBeforeSwitching() throws {
+        let v2 = ParakeetCatalog.v2Variant
+        func confirm(_ language: String, from current: String = "en", ready: Bool = true, tara: Bool = true) -> String? {
+            ModelSelection.modelToConfirm(language: language, current: current, selected: v2,
+                ready: { _ in ready }, tarasAvailable: tara)?.variant
+        }
+        let hindiEnglish = ModelSelection.hindiEnglishLanguage
+        XCTAssertEqual(confirm("hinglish"), AIModel.hinglishVariant)
+        XCTAssertEqual(confirm("hinglish", ready: false), AIModel.hinglishVariant)
+        XCTAssertEqual(confirm(hindiEnglish), AIModel.taraVariant)
+        XCTAssertEqual(confirm(hindiEnglish, tara: false), AIModel.hinglishVariant)
+        XCTAssertEqual(confirm("hi"), AIModel.taraVariant)
+        XCTAssertNil(confirm("hi", tara: false))
+        XCTAssertNil(confirm("hinglish", from: "hinglish", ready: false))
+        // The same Hindi model already in use does not ask again.
+        XCTAssertNil(confirm("hi", from: hindiEnglish))
+        XCTAssertEqual(confirm("hi", from: hindiEnglish, ready: false), AIModel.taraVariant)
+        XCTAssertEqual(confirm(hindiEnglish, from: "hinglish"), AIModel.taraVariant)
+        // English asks only while its model is missing; other languages never ask.
+        XCTAssertNil(confirm("en", from: "hinglish"))
+        XCTAssertEqual(confirm("en", from: "hinglish", ready: false), v2)
+        XCTAssertNil(confirm("fr", ready: false))
+        XCTAssertNil(confirm("auto", from: "hinglish", ready: false))
+
+        let tara = try XCTUnwrap(AIModel.availableModels.first { $0.isTara })
+        let apex = try XCTUnwrap(AIModel.availableModels.first { $0.isHinglish })
+        XCTAssertTrue(ModelSelection.switchNote(for: tara).contains("about 7 times slower"))
+        XCTAssertTrue(ModelSelection.switchNote(for: apex, tarasAvailable: true).contains("Tara"))
+        XCTAssertFalse(ModelSelection.switchNote(for: apex, tarasAvailable: false).contains("Tara"))
+    }
+
     func testStrandedAutoMovesToEnglishOnlyWithoutAGeneralModel() throws {
         func profile(selected: String?, hinglishReady: Bool) throws -> (UserDefaults, String) {
             let suite = "Yapper-Stranded-Auto-\(UUID().uuidString)"

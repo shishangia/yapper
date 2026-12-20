@@ -141,6 +141,34 @@ enum ModelSelection {
         }
     }
 
+    /// The model to confirm before the spoken language changes, or nil to change it at once. A Hindi
+    /// model (Hinglish or Tara) always asks unless it is already in use; English asks only while its
+    /// model is not on this Mac. Other languages change at once.
+    static func modelToConfirm(
+        language: String, current: String, selected: String,
+        ready: (String) -> Bool, tarasAvailable: Bool = tarasAvailable
+    ) -> AIModel? {
+        let variant = resolvedVariant(selected, language: language, tarasAvailable: tarasAvailable)
+        guard language != current, let model = AIModel.availableModels.first(where: { $0.variant == variant }) else { return nil }
+        if model.languageCode != nil {
+            let inUse = variant == resolvedVariant(selected, language: current, tarasAvailable: tarasAvailable)
+            return inUse && ready(variant) ? nil : model
+        }
+        return language == "en" && !ready(variant) ? model : nil
+    }
+
+    /// What the confirmed model writes and what it costs, in one line.
+    static func switchNote(for model: AIModel, tarasAvailable: Bool = tarasAvailable) -> String {
+        if model.isTara {
+            return "Tara writes Hindi in Devanagari and English in Latin script, without punctuation. It makes fewer mistakes than Hinglish on mixed speech but is about 7 times slower."
+        }
+        if model.isHinglish {
+            return "It writes Hindi and English in Latin script, the way you would type them. For English alone, English is much faster."
+                + (tarasAvailable ? " Hindi and English (Tara) makes fewer mistakes on mixed speech but is about 7 times slower." : "")
+        }
+        return model.details
+    }
+
     static func selectedVariant(
         _ defaults: UserDefaults = .standard, language: String? = nil
     ) -> String {

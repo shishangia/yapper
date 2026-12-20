@@ -46,9 +46,11 @@ struct MiniRecorderView: View {
     }
 
     private func setLanguage(_ code: String) {
-        transcriptionLanguage = code
-        updateRecentLanguages(code: code)
-        transcription.warmSelectedModel()
+        LanguageSwitchPrompt.shared.pick(code) {
+            transcriptionLanguage = code
+            updateRecentLanguages(code: code)
+            transcription.warmSelectedModel()
+        }
     }
 
     private var currentLanguageLabel: String {
@@ -562,7 +564,7 @@ struct MiniRecorderView: View {
         ForEach(AIModel.availableModels) { model in
             Button {
                 if let code = model.languageCode {
-                    transcriptionLanguage = code
+                    LanguageSwitchPrompt.shared.pick(code) { transcriptionLanguage = code }
                 } else {
                     selectedModel = model.variant
                     if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {

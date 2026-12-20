@@ -212,7 +212,7 @@ struct ModelRow: View {
 
     private func loadAndSelectModel() {
         if let code = model.languageCode {
-            transcriptionLanguage = code
+            LanguageSwitchPrompt.shared.pick(code) { transcriptionLanguage = code }
         } else {
             selectedModel = model.variant
             if AIModel.availableModels.contains(where: { $0.languageCode == transcriptionLanguage }) {
