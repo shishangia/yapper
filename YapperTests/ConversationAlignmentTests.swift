@@ -141,6 +141,7 @@ final class ConversationAlignmentTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ConversationTranscript.self, from: Data(raw.utf8))
         XCTAssertTrue(decoded.showsTimestamps)
         XCTAssertTrue(decoded.formattedText.hasPrefix("[00:00:00] Hello"))
+        XCTAssertNil(decoded.laughs)
     }
 
     func testParagraphPresentationPreservesTextAndGroupsBySpeaker() {
@@ -159,11 +160,118 @@ final class ConversationAlignmentTests: XCTestCase {
         XCTAssertTrue(transcript.formattedText.contains("Alice: Hello again"))
         XCTAssertTrue(transcript.formattedText.contains("Speaker 2: Reply yes†"))
 
+        // Without speakers the pauses of 3 s and 2 s start new paragraphs.
         transcript.speakerDetectionRequested = false
-        XCTAssertEqual(transcript.paragraphBlocks.count, 1)
-        XCTAssertEqual(transcript.paragraphBlocks[0].segments, segments)
-        XCTAssertEqual(transcript.formattedText, "Hello again Reply yes")
+        XCTAssertEqual(transcript.paragraphBlocks.flatMap(\.segments), segments)
+        XCTAssertEqual(transcript.formattedText, "Hello\n\nagain\n\nReply yes")
         XCTAssertEqual(transcript.plainText, segments.map(\.text).joined())
+    }
+
+    /// Words of 0.3 s, one every 0.4 s, after the given extra pauses.
+    private func spoken(_ text: String, pauses: [Int: TimeInterval] = [:]) -> [ConversationWord] {
+        var time = 0.0
+        return text.split(separator: " ").enumerated().map { index, word in
+            time += pauses[index] ?? 0
+            defer { time += 0.4 }
+            return ConversationWord(text: " " + word, start: time, end: time + 0.3)
+        }
+    }
+
+    private func paragraphs(_ words: [ConversationWord], turns: [ConversationSpeakerTurn]? = nil) -> [String] {
+        var transcript = ConversationAlignment.align(words: words, turns: turns ?? [], detectSpeakers: turns != nil)
+        transcript.timestampsVisible = false
+        XCTAssertEqual(transcript.plainText, words.map(\.text).joined())
+        return transcript.formattedText.components(separatedBy: "\n\n")
+    }
+
+    func testParagraphsWithoutSpeakersFollowSentenceEndsAndPauses() {
+        // A sentence end needs a pause of 0.8 s; anywhere else it takes 2 s.
+        XCTAssertEqual(paragraphs(spoken("One two. Three four. Five", pauses: [2: 0.8, 4: 0.5])), ["One two.", "Three four. Five"])
+        XCTAssertEqual(paragraphs(spoken("One two three four", pauses: [1: 1.5, 2: 2.1])), ["One two", "three four"])
+        let sentence = Array(repeating: "word", count: 24).joined(separator: " ") + " end. "
+        XCTAssertEqual(paragraphs(spoken(sentence + sentence + sentence + sentence)).map(ParagraphRule.wordCount), [75, 25])
+    }
+
+    func testParagraphsWithSpeakersBreakAtTurnsAndInsideLongTurns() {
+        let turns = [ConversationSpeakerTurn(speakerID: "a", start: 0, end: 5.9), .init(speakerID: "b", start: 6, end: 9)]
+        let words = spoken("One two. Three four. Five six. Seven eight.", pauses: [2: 1, 4: 2.1, 6: 0.5])
+        XCTAssertEqual(paragraphs(words, turns: turns), ["Speaker 1: One two. Three four.", "Five six.", "Speaker 2: Seven eight."])
+        // A pause alone, inside a sentence, does not divide a turn.
+        XCTAssertEqual(paragraphs(spoken("One two three", pauses: [2: 3]), turns: [.init(speakerID: "a", start: 0, end: 9)]),
+                       ["Speaker 1: One two three"])
+        let sentence = Array(repeating: "word", count: 24).joined(separator: " ") + " end. "
+        XCTAssertEqual(paragraphs(spoken(sentence + sentence + sentence + sentence), turns: [.init(speakerID: "a", start: 0, end: 60)]).count, 2)
+    }
+
+    func testParagraphsKeepTimestampedPassagesTogether() {
+        let words = spoken("One two. Three four.", pauses: [2: 0.85])
+        let transcript = ConversationAlignment.align(words: words, turns: [], detectSpeakers: false)
+        XCTAssertEqual(transcript.segments.count, 2)
+        XCTAssertEqual(transcript.formattedText, "[00:00:00] One two. Three four.")
+    }
+
+    func testLatePunctuationStaysWithItsWord() {
+        let words: [ConversationWord] = [.init(text: " Done", start: 0, end: 0.3), .init(text: ".", start: 2.5, end: 2.6),
+                                         .init(text: " Next", start: 2.7, end: 3)]
+        XCTAssertEqual(paragraphs(words), ["Done. Next"])
+    }
+
+    func testScriptsWithoutSpacesGetParagraphsAtTheirSentenceEnds() {
+        let words: [ConversationWord] = [.init(text: "你好", start: 0, end: 0.5), .init(text: "。", start: 0.5, end: 0.6),
+                                         .init(text: "再见", start: 1.6, end: 2)]
+        XCTAssertEqual(paragraphs(words), ["你好。", "再见"])
+    }
+
+    func testSpeakerChangeNearASentenceEndMovesThere() {
+        func labels(_ text: String, change: TimeInterval) -> [String] {
+            let words = spoken(text)
+            return ConversationAlignment.align(words: words, turns: [
+                .init(speakerID: "a", start: 0, end: change), .init(speakerID: "b", start: change, end: 20),
+            ], detectSpeakers: true).segments.map { "\($0.speakerID ?? "-"):\($0.text)" }
+        }
+        // The change after "What" or before "you" was a few words early or late.
+        XCTAssertEqual(labels("I see. What would it be called?", change: 1.15), ["1: I see.", "2: What would it be called?"])
+        XCTAssertEqual(labels("How are you today? Fine, thanks.", change: 1.15), ["1: How are you today?", "2: Fine, thanks."])
+        // A change in the middle of a sentence, and text without sentence ends, stay as they are.
+        XCTAssertEqual(labels("One two three four five six seven eight.", change: 1.55), ["1: One two three four", "2: five six seven eight."])
+        XCTAssertEqual(labels("What would it be called", change: 0.35), ["1: What", "2: would it be called"])
+    }
+
+    func testLateCommaStaysWithItsWordsSpeaker() {
+        // It comes more than 1 s after its word started, when the other person is already speaking.
+        let words: [ConversationWord] = [.init(text: " We", start: 0, end: 0.3), .init(text: " agree", start: 0.4, end: 0.8),
+                                         .init(text: ",", start: 1.6, end: 1.7), .init(text: " mostly", start: 1.8, end: 2.2)]
+        let result = ConversationAlignment.align(words: words, turns: [
+            .init(speakerID: "a", start: 0, end: 1), .init(speakerID: "b", start: 1.5, end: 3),
+        ], detectSpeakers: true)
+        XCTAssertEqual(result.segments.map(\.text), [" We agree,", " mostly"])
+    }
+
+    func testLaughsAppearBetweenWordsAndBetweenParagraphsButNotInPlainText() throws {
+        let words = spoken("That was so funny today. Next topic now.", pauses: [5: 1])
+        // One in the middle of a paragraph, one in the pause between the two, one after the last word.
+        let laughs = [ConversationLaugh(start: 1, end: 1.2), .init(start: 2, end: 2.8), .init(start: 9, end: 10)]
+        var transcript = ConversationAlignment.align(words: words, turns: [], detectSpeakers: false, laughs: laughs)
+        transcript.timestampsVisible = false
+        XCTAssertEqual(transcript.formattedText,
+            "That was so (laughter) funny today.\n\n(laughter)\n\nNext topic now.\n\n(laughter)")
+        XCTAssertEqual(transcript.plainText, " That was so funny today. Next topic now.")
+        XCTAssertFalse(transcript.previewText.contains("laughter"))
+        transcript.timestampsVisible = true
+        XCTAssertEqual(transcript.formattedText,
+            "[00:00:00] That was so (laughter) funny today.\n(laughter)\n[00:00:03] Next topic now.\n(laughter)")
+        let reopened = try JSONDecoder().decode(ConversationTranscript.self, from: JSONEncoder().encode(transcript))
+        XCTAssertEqual(reopened, transcript)
+    }
+
+    func testLaughWithoutWordTimesUsesTheNearestSegmentEdge() {
+        let words: [ConversationWord] = [
+            .init(text: " First whole segment.", start: 0, end: 4, hasReliableTiming: false, allowsWholeRangeAssignment: true),
+            .init(text: " Second one", start: 4.2, end: 8, hasReliableTiming: false, allowsWholeRangeAssignment: true),
+        ]
+        var transcript = ConversationAlignment.align(words: words, turns: [], detectSpeakers: false, laughs: [.init(start: 2.5, end: 3.5)])
+        transcript.timestampsVisible = false
+        XCTAssertEqual(transcript.formattedText, "First whole segment. (laughter) Second one")
     }
 
     func testPreviewTextIsOneLineWithoutTimestampsOrReviewMarks() {

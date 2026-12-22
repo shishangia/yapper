@@ -75,13 +75,20 @@ final class CohereEngine: SpeechToTextEngine {
     }
 
     func transcribe(audioFile: URL, language: String) async throws -> String {
-        try await result(audioFile: audioFile, language: language).text
+        let result = try await result(audioFile: audioFile, language: language)
+        let duration = (try? await ConversationAudioStorage.duration(audioFile)) ?? 0
+        guard duration > ConversationAlignment.longDictation else { return result.text }
+        return ConversationAlignment.paragraphs(in: Self.words(from: result, duration: duration)).joined(separator: "\n\n")
     }
 
     func transcribeConversation(audioFile: URL, language: String, wordTimestamps: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationWord] {
         let duration = try await ConversationAudioStorage.duration(audioFile)
         let result = try await result(audioFile: audioFile, language: language)
         progress(1)
+        return Self.words(from: result, duration: duration)
+    }
+
+    private static func words(from result: CoherePipeline.TranscriptionResult, duration: TimeInterval) -> [ConversationWord] {
         let words = (result.wordTimings ?? []).map {
             ConversationWord(text: $0.word, start: $0.startTime, end: $0.endTime,
                 hasReliableTiming: $0.startTime.isFinite && $0.endTime.isFinite && $0.startTime >= 0

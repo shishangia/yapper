@@ -20,6 +20,8 @@ private final class WaitingProcessor: ConversationProcessing {
     func diarize(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationSpeakerTurn] {
         [.init(speakerID: "speaker", start: 0, end: 1)]
     }
+
+    func laughs(in url: URL) async throws -> [ConversationLaugh] { [] }
 }
 
 @MainActor
