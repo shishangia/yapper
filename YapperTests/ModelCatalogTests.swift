@@ -58,6 +58,31 @@ final class ModelCatalogTests: XCTestCase {
             AsrModels.defaultCacheDirectory(for: .v3).lastPathComponent, "Nemotron3Diarizer_fast128.mlmodelc"])
     }
 
+    @MainActor
+    func testCohereFoldersFromEarlierVersionsStayReady() throws {
+        let earlier = ["cohere_encoder_v3.mlmodelc", "cohere_decoder_cache_external_v4.mlmodelc",
+                       "cohere_alignment_head.mlmodelc", "vocab.json", "alignment_tokenizer.json"]
+        for variant in [CohereCatalog.nanoVariant, CohereCatalog.variant] {
+            let current = try XCTUnwrap(CohereCatalog.requiredFileSets(for: variant).first)
+            for files in [earlier, Array(current)] {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                for file in files {
+                    try FileManager.default.createDirectory(at: folder.appendingPathComponent(file), withIntermediateDirectories: true)
+                }
+                XCTAssertTrue(ModelStorage.cohereModelReady(variant, at: folder), "\(variant) \(files)")
+                for file in files {
+                    try FileManager.default.removeItem(at: folder.appendingPathComponent(file))
+                    XCTAssertFalse(ModelStorage.cohereModelReady(variant, at: folder), "\(variant) without \(file)")
+                    try FileManager.default.createDirectory(at: folder.appendingPathComponent(file), withIntermediateDirectories: true)
+                }
+            }
+        }
+        // Nano downloads its own INT8 decoder, so the two current sets differ.
+        XCTAssertNotEqual(CohereCatalog.requiredFileSets(for: CohereCatalog.nanoVariant)[0],
+                          CohereCatalog.requiredFileSets(for: CohereCatalog.variant)[0])
+    }
+
     func testLanguageNamesAreSharedAcrossScreens() {
         XCTAssertEqual(ModelSelection.languageName(for: "auto"), "Detect automatically")
         XCTAssertEqual(ModelSelection.languageName(for: "hinglish"), "Hinglish (Latin script)")

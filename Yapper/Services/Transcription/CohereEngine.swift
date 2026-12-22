@@ -6,8 +6,17 @@ enum CohereCatalog {
     static let variant = "cohere-transcribe-2.0"
     static let nanoVariant = "cohere-transcribe-2.0-nano"
     static let languages = Set(CohereAsrConfig.Language.allCases.map(\.rawValue))
-    /// The encoder, decoder, vocabulary and word timestamp heads `CoherePipeline` loads for 2.0 and 2.0 Nano.
-    static let requiredFiles = ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps
+
+    /// The file sets `CoherePipeline` can load, newest first: the one FluidAudio downloads now, and the 0.18.7
+    /// one that installs from Yapper 1.4.2 and earlier have (v4 decoder, no separate cross-attention model).
+    static func requiredFileSets(for variant: String) -> [Set<String>] {
+        typealias Files = ModelNames.CohereTranscribe
+        return [
+            variant == nanoVariant ? Files.requiredModelsNanoWithWordTimestamps : Files.requiredModelsWithWordTimestamps,
+            [Files.encoderV3CompiledFile, Files.decoderCacheExternalV4CompiledFile, Files.alignmentHeadCompiledFile,
+             Files.vocab, Files.alignmentTokenizer],
+        ]
+    }
 
     static func model(for variant: String) -> CohereAsrConfig.Model {
         variant == nanoVariant ? .transcribe2Nano : .transcribe2

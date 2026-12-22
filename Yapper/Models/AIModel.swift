@@ -81,7 +81,7 @@ struct AIModel: Identifiable, Equatable {
             name: "Cohere Transcribe 2.0 Nano",
             variant: CohereCatalog.nanoVariant,
             details: "The default for English: accurate and small. It cannot use your preferred words.",
-            size: "0.6 GB",
+            size: "0.5 GB",
             speed: 8.5,
             accuracy: 9.7,
             expectedSizeBytes: 450_000_000,

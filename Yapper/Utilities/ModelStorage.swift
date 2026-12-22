@@ -39,7 +39,7 @@ enum ModelStorage {
             let version = ParakeetCatalog.version(for: variant)
             return AsrModels.modelsExist(at: parakeetCacheDirectory(for: version), version: version) && keywordModelsReady
         }
-        if model.engine == .cohere { return cohereModelReady(at: cohereDirectory(for: variant)) }
+        if model.engine == .cohere { return cohereModelReady(variant, at: cohereDirectory(for: variant)) }
         guard let tokenizer = tokenizerDirectory(for: variant) else { return false }
         let root = transcriptionModelDirectory(for: variant)
         return ["AudioEncoder.mlmodelc", "TextDecoder.mlmodelc", "MelSpectrogram.mlmodelc", "config.json"].allSatisfy {
@@ -90,11 +90,12 @@ enum ModelStorage {
         fluidAudioModelsDir.appendingPathComponent(CohereCatalog.model(for: variant).repo.folderName, isDirectory: true)
     }
 
-    /// Every required file is present and no interrupted download left `.partial` weights behind.
-    static func cohereModelReady(at directory: URL) -> Bool {
+    /// One complete file set is present and no interrupted download left `.partial` weights behind.
+    static func cohereModelReady(_ variant: String, at directory: URL) -> Bool {
         let files = FileManager.default
-        guard CohereCatalog.requiredFiles.allSatisfy({ files.fileExists(atPath: directory.appendingPathComponent($0).path) })
-        else { return false }
+        guard CohereCatalog.requiredFileSets(for: variant).contains(where: { set in
+            set.allSatisfy { files.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        }) else { return false }
         let items = files.enumerator(at: directory, includingPropertiesForKeys: nil)
         while let item = items?.nextObject() as? URL {
             if item.pathExtension == "partial" { return false }
