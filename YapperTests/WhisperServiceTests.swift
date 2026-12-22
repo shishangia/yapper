@@ -529,7 +529,8 @@ final class WhisperServiceTests: XCTestCase {
     func testAutomaticParakeetV2PicksMoveToNanoOnce() throws {
         let v2 = ParakeetCatalog.v2Variant
         let nano = CohereCatalog.nanoVariant
-        func launch(selected: String?, language: String? = "en", earlier: Bool = true) throws -> (UserDefaults, String, String?) {
+        func launch(selected: String?, language: String? = "en", words: String? = nil,
+                    earlier: Bool = true) throws -> (UserDefaults, String, String?) {
             let suite = "Yapper-Nano-Default-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
@@ -539,6 +540,7 @@ final class WhisperServiceTests: XCTestCase {
                              "didKeepHinglishDefault", "didUseEnglishDefault"] { defaults.set(true, forKey: flag) }
                 if let language { defaults.set(language, forKey: "transcriptionLanguage") }
                 if let selected { defaults.set(selected, forKey: ModelSelection.defaultsKey) }
+                if let words { defaults.set(words, forKey: DictationPreferences.preferredWordsKey) }
             }
             let download = ModelSelection.migrateAtLaunch(defaults, domain: suite, modelReady: { _ in false })
             return (defaults, suite, download)
@@ -556,6 +558,11 @@ final class WhisperServiceTests: XCTestCase {
         moved.set(v2, forKey: ModelSelection.defaultsKey)
         XCTAssertNil(ModelSelection.migrateAtLaunch(moved, domain: movedSuite, modelReady: { _ in false }))
         XCTAssertEqual(ModelSelection.selectedVariant(moved), v2)
+
+        // Nano ignores preferred words, so v2 stays on an install that has some.
+        let (named, _, namedDownload) = try launch(selected: v2, words: "Codex\nHyrox")
+        XCTAssertEqual(ModelSelection.selectedVariant(named), v2)
+        XCTAssertNil(namedDownload)
 
         // A model the person chose stays.
         for chosen in [ParakeetCatalog.ultraVariant, CohereCatalog.variant, "openai_whisper-large-v3-v20240930_turbo"] {
