@@ -364,7 +364,10 @@ public partial class MainWindow : Window
             token.ThrowIfCancellationRequested();
             if (transcript.PlainText.Trim().Length == 0) throw new InvalidDataException("No speech was transcribed.");
             var cleanupClock = Stopwatch.StartNew();
-            var text = job.Dictation ? DictationText.Process(transcript.PlainText, job.Dictionary,
+            // Only Parakeet gives word times, so only its long dictations get paragraphs, as on the Mac.
+            var spoken = samples.Length > ParagraphRule.LongDictation * 16000 && job.Model.Id.StartsWith("parakeet", StringComparison.Ordinal)
+                ? transcript.WithTimestamps(false).FormattedText() : transcript.PlainText;
+            var text = job.Dictation ? DictationText.Process(spoken, job.Dictionary,
                 true, job.Preferences.AutoEdit) : transcript.PlainText;
             var cleanupSeconds = cleanupClock.Elapsed.TotalSeconds;
             var timing = new ProcessingTiming(decodeSeconds, speechResult.QueueSeconds, speechResult.ModelPreparationSeconds,

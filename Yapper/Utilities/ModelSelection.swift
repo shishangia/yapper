@@ -100,8 +100,9 @@ enum ModelSelection {
     /// 1.4.0 and 1.4.1 made Parakeet TDT v2 the English default and saved it whenever they picked the
     /// model for someone (the 1.4.1 English move, the move off removed models). Earlier catalogs had no
     /// v2, so a saved v2 is one of those automatic picks or someone choosing the default again in those
-    /// two versions; it moves to Cohere Transcribe 2.0 Nano once. A v2 chosen from 1.4.2 on stays. An
-    /// earlier install that never saved a model now gets Nano through the registered default.
+    /// two versions; it moves to Cohere Transcribe 2.0 Nano once. A v2 chosen from 1.4.2 on stays, and so
+    /// does v2 on an install with preferred words, which Nano ignores. An earlier install that never saved
+    /// a model now gets Nano through the registered default.
     private static func useNanoForAutomaticPicks(_ defaults: UserDefaults, domain: String, earlierInstall: Bool) -> Bool {
         let migratedKey = "didUseNanoDefault"
         let stored = defaults.persistentDomain(forName: domain) ?? [:]
@@ -110,6 +111,7 @@ enum ModelSelection {
         guard earlierInstall else { return false }
         switch stored[defaultsKey] as? String {
         case ParakeetCatalog.v2Variant?:
+            guard DictationPreferences.words(defaults).isEmpty else { return false }
             defaults.set(CohereCatalog.nanoVariant, forKey: defaultsKey)
             return true
         case nil: return true

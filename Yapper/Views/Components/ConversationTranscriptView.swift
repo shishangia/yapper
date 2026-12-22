@@ -59,30 +59,33 @@ struct ConversationTranscriptView: View {
                 }
                 if !reviewing {
                     ForEach(conversation.displayedBlocks) { block in
+                        if block.startsWithLaugh { laughLine }
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                if conversation.showsTimestamps {
-                                    Text(ConversationTranscript.timestamp(block.start))
-                                        .font(Typography.captionSmall).monospacedDigit().foregroundStyle(Color.textMuted)
-                                }
-                                if conversation.speakerDetectionRequested {
-                                    if let id = block.speakerID {
-                                        Button(conversation.speakerName(for: id)) {
-                                            speakerName = conversation.speakerNames[id] ?? ""
-                                            error = nil
-                                            speakerToRename = id
-                                        }
-                                        .buttonStyle(.plain)
-                                        .foregroundStyle(Color.accentPrimary)
-                                        .accessibilityLabel("Rename \(conversation.speakerName(for: id))")
-                                        .accessibilityIdentifier("renameSpeaker-\(id)")
-                                    } else {
-                                        Text("Needs review").foregroundStyle(Color.textSecondary)
+                            if conversation.showsTimestamps || (conversation.speakerDetectionRequested && !block.continuesTurn) {
+                                HStack(spacing: 10) {
+                                    if conversation.showsTimestamps {
+                                        Text(ConversationTranscript.timestamp(block.start))
+                                            .font(Typography.captionSmall).monospacedDigit().foregroundStyle(Color.textMuted)
                                     }
+                                    if conversation.speakerDetectionRequested {
+                                        if let id = block.speakerID {
+                                            Button(conversation.speakerName(for: id)) {
+                                                speakerName = conversation.speakerNames[id] ?? ""
+                                                error = nil
+                                                speakerToRename = id
+                                            }
+                                            .buttonStyle(.plain)
+                                            .foregroundStyle(Color.accentPrimary)
+                                            .accessibilityLabel("Rename \(conversation.speakerName(for: id))")
+                                            .accessibilityIdentifier("renameSpeaker-\(id)")
+                                        } else {
+                                            Text("Needs review").foregroundStyle(Color.textSecondary)
+                                        }
+                                    }
+                                    Spacer()
                                 }
-                                Spacer()
+                                .font(Typography.labelSmall)
                             }
-                            .font(Typography.labelSmall)
                             Text(readingText(block, markUncertainty: conversation.speakerDetectionRequested))
                                 .font(Typography.bodyMedium).foregroundStyle(Color.textPrimary)
                                 .textSelection(.enabled).lineSpacing(5)
@@ -93,6 +96,7 @@ struct ConversationTranscriptView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 6)
+                        if block.endsWithLaugh { laughLine }
                     }
                 } else {
                 ForEach(conversation.segments) { segment in
@@ -309,8 +313,21 @@ struct ConversationTranscriptView: View {
             if markUncertainty && segment.speakerID == nil {
                 text.underlineStyle = .single
             }
+            if block.hasLaugh(before: segment) {
+                var laugh = AttributedString(ConversationLaugh.tag)
+                laugh.foregroundColor = .textSecondary
+                output += AttributedString(output.characters.last?.isWhitespace == true ? "" : " ") + laugh
+                    + AttributedString(space.isEmpty ? " " : "")
+            }
             output += AttributedString(String(space)) + text
         }
+    }
+
+    private var laughLine: some View {
+        Text(ConversationLaugh.tag)
+            .font(Typography.bodyMedium).foregroundStyle(Color.textSecondary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var errorMessage: some View {

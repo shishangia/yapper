@@ -6,8 +6,17 @@ enum CohereCatalog {
     static let variant = "cohere-transcribe-2.0"
     static let nanoVariant = "cohere-transcribe-2.0-nano"
     static let languages = Set(CohereAsrConfig.Language.allCases.map(\.rawValue))
-    /// The encoder, decoder, vocabulary and word timestamp heads `CoherePipeline` loads for 2.0 and 2.0 Nano.
-    static let requiredFiles = ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps
+
+    /// The file sets `CoherePipeline` can load, newest first: the one FluidAudio downloads now, and the 0.18.7
+    /// one that installs from Yapper 1.4.2 and earlier have (v4 decoder, no separate cross-attention model).
+    static func requiredFileSets(for variant: String) -> [Set<String>] {
+        typealias Files = ModelNames.CohereTranscribe
+        return [
+            variant == nanoVariant ? Files.requiredModelsNanoWithWordTimestamps : Files.requiredModelsWithWordTimestamps,
+            [Files.encoderV3CompiledFile, Files.decoderCacheExternalV4CompiledFile, Files.alignmentHeadCompiledFile,
+             Files.vocab, Files.alignmentTokenizer],
+        ]
+    }
 
     static func model(for variant: String) -> CohereAsrConfig.Model {
         variant == nanoVariant ? .transcribe2Nano : .transcribe2
@@ -66,13 +75,20 @@ final class CohereEngine: SpeechToTextEngine {
     }
 
     func transcribe(audioFile: URL, language: String) async throws -> String {
-        try await result(audioFile: audioFile, language: language).text
+        let result = try await result(audioFile: audioFile, language: language)
+        let duration = (try? await ConversationAudioStorage.duration(audioFile)) ?? 0
+        guard duration > ConversationAlignment.longDictation else { return result.text }
+        return ConversationAlignment.paragraphs(in: Self.words(from: result, duration: duration)).joined(separator: "\n\n")
     }
 
     func transcribeConversation(audioFile: URL, language: String, wordTimestamps: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationWord] {
         let duration = try await ConversationAudioStorage.duration(audioFile)
         let result = try await result(audioFile: audioFile, language: language)
         progress(1)
+        return Self.words(from: result, duration: duration)
+    }
+
+    private static func words(from result: CoherePipeline.TranscriptionResult, duration: TimeInterval) -> [ConversationWord] {
         let words = (result.wordTimings ?? []).map {
             ConversationWord(text: $0.word, start: $0.startTime, end: $0.endTime,
                 hasReliableTiming: $0.startTime.isFinite && $0.endTime.isFinite && $0.startTime >= 0

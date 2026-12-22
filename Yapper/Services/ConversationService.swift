@@ -8,6 +8,7 @@ import WhisperKit
 protocol ConversationProcessing {
     func transcribe(_ url: URL, variant: String, language: String, wordTimestamps: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationWord]
     func diarize(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationSpeakerTurn]
+    func laughs(in url: URL) async throws -> [ConversationLaugh]
 }
 
 @MainActor
@@ -79,6 +80,10 @@ final class LocalConversationProcessor: ConversationProcessing {
                 ModelNames.Nemotron3.silenceEmbeddingFile))
         progress(1)
         return result
+    }
+
+    func laughs(in url: URL) async throws -> [ConversationLaugh] {
+        try await LaughterDetector.laughs(in: url)
     }
 }
 
@@ -181,7 +186,14 @@ final class ConversationService {
                 Task { @MainActor in self.report(id: id, stage: "Transcribing in the spoken language", progress: value) }
             }
             try checkCancellation()
-            var transcript = ConversationAlignment.align(words: words, turns: [], detectSpeakers: detectSpeakers)
+            var laughs: [ConversationLaugh] = []
+            if words.contains(where: { !$0.text.allSatisfy(\.isWhitespace) }) {
+                report(id: id, stage: "Listening for laughter", progress: 1)
+                // Laughter tags are an extra: without them the transcript is still complete.
+                laughs = (try? await processor.laughs(in: url)) ?? []
+                try checkCancellation()
+            }
+            var transcript = ConversationAlignment.align(words: words, turns: [], detectSpeakers: detectSpeakers, laughs: laughs)
             let languageWarning = language == "mixed"
                 ? "Experimental mixed-language transcription. Gujarati and rapid language switching can produce omissions, repetition or translation. Review against the recording." : nil
             transcript.warning = languageWarning
@@ -196,7 +208,7 @@ final class ConversationService {
                         Task { @MainActor in self.report(id: id, stage: "Separating speakers locally", progress: value) }
                     }
                     try checkCancellation()
-                    transcript = ConversationAlignment.align(words: words, turns: turns, detectSpeakers: true)
+                    transcript = ConversationAlignment.align(words: words, turns: turns, detectSpeakers: true, laughs: laughs)
                     transcript.warning = languageWarning
                 } catch {
                     try checkCancellation()

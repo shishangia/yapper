@@ -54,6 +54,43 @@ var tests = new (string Name, Action Run)[]
         var legacy = JsonSerializer.Deserialize<Transcript>("{\"segments\":[],\"speakerDetectionRequested\":false}")!;
         True(legacy.ShowsTimestamps);
     }),
+    ("paragraphs from pauses, long text and turns", () =>
+    {
+        Equal("One two.|Three four. Five", Paragraphs(Spoken("One two. Three four. Five", new() { [2] = .8, [4] = .5 })));
+        Equal("One two|three four", Paragraphs(Spoken("One two three four", new() { [1] = 1.5, [2] = 2.1 })));
+        var sentence = string.Concat(Enumerable.Repeat("word ", 24)) + "end. ";
+        var four = string.Concat(Enumerable.Repeat(sentence, 4));
+        Equal("75,25", string.Join(",", Paragraphs(Spoken(four)).Split('|').Select(ParagraphRule.WordCount)));
+        Equal("Speaker 1: One two. Three four.|Five six.|Speaker 2: Seven eight.",
+            Paragraphs(Spoken("One two. Three four. Five six. Seven eight.", new() { [2] = 1, [4] = 2.1, [6] = .5 }),
+                new("a", 0, 5.9), new("b", 6, 9)));
+        Equal("Speaker 1: One two three", Paragraphs(Spoken("One two three", new() { [2] = 3 }), new SpeakerTurn("a", 0, 9)));
+        Equal(2, Paragraphs(Spoken(four), new SpeakerTurn("a", 0, 60)).Split('|').Length);
+        // Timestamped passages still join over pauses up to 1 s.
+        var timed = Alignment.Align(Spoken("One two. Three four.", new() { [2] = .85 }), [], false);
+        Equal(2, timed.Segments.Count);
+        Equal("[00:00:00] One two. Three four.", timed.FormattedText());
+        Equal("Done. Next", Paragraphs([new(" Done", 0, .3), new(".", 2.5, 2.6), new(" Next", 2.7, 3)]));
+        Equal("你好。|再见", Paragraphs([new("你好", 0, .5), new("。", .5, .6), new("再见", 1.6, 2)]));
+        // A saved transcript without the new segment splits still gets paragraphs at its pauses.
+        var saved = new Transcript { TimestampsVisible = false, Segments = [new(0, 0, 1, "Hello."), new(1, 4, 5, " Again")] };
+        Equal("Hello.|Again", saved.FormattedText().Replace(Environment.NewLine + Environment.NewLine, "|"));
+        // The dictation cleanup keeps the blank lines.
+        Equal("One two.\n\nThree.", DictationText.Process("One two.\r\n\r\nThree.", [], true, true));
+    }),
+    ("speaker change near a sentence end moves there", () =>
+    {
+        static string Labels(string text, double change) => string.Join("|", Alignment.Align(Spoken(text),
+            [new("a", 0, change), new("b", change, 20)], true).Segments.Select(s => s.SpeakerId + ":" + s.Text));
+        Equal("1: I see.|2: What would it be called?", Labels("I see. What would it be called?", 1.15));
+        Equal("1: How are you today?|2: Fine, thanks.", Labels("How are you today? Fine, thanks.", 1.15));
+        Equal("1: One two three four|2: five six seven eight.", Labels("One two three four five six seven eight.", 1.55));
+        Equal("1: What|2: would it be called", Labels("What would it be called", .35));
+        // A comma more than 1 s after its word started stays with the word, not with whoever speaks by then.
+        var late = Alignment.Align([new(" We", 0, .3), new(" agree", .4, .8), new(",", 1.6, 1.7), new(" mostly", 1.8, 2.2)],
+            [new("a", 0, 1), new("b", 1.5, 3)], true);
+        Equal(" We agree,| mostly", string.Join("|", late.Segments.Select(s => s.Text)));
+    }),
     ("rename edit merge and persisted undo", () =>
     {
         var transcript = new Transcript { SpeakerDetectionRequested = true, Segments = [new(0, 0, 1, "One", "1"), new(1, 2, 3, " two", "2")] };
@@ -217,6 +254,24 @@ return failures == 0 ? 0 : 1;
 static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"Expected {expected}, got {actual}"); }
 static void True(bool condition) { if (!condition) throw new Exception("Assertion failed"); }
 static void Throws(Action action) { try { action(); } catch { return; } throw new Exception("Expected exception"); }
+/// Words of 0.3 s, one every 0.4 s, after the given extra pauses.
+static SpeechWord[] Spoken(string text, Dictionary<int, double>? pauses = null)
+{
+    var time = 0d;
+    return text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select((word, index) =>
+    {
+        time += pauses?.GetValueOrDefault(index) ?? 0;
+        var start = time;
+        time += .4;
+        return new SpeechWord(" " + word, start, start + .3);
+    }).ToArray();
+}
+static string Paragraphs(SpeechWord[] words, params SpeakerTurn[] turns)
+{
+    var transcript = Alignment.Align(words, turns, turns.Length > 0).WithTimestamps(false);
+    Equal(string.Concat(words.Select(w => w.Text)), transcript.PlainText);
+    return transcript.FormattedText().Replace(Environment.NewLine + Environment.NewLine, "|");
+}
 static void WithLibrary(Action<string> test)
 {
     var root = Path.Combine(Path.GetTempPath(), "Yapper-test-" + Guid.NewGuid()); Directory.CreateDirectory(root);

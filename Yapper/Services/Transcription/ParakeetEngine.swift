@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import FluidAudio
 import CoreML
@@ -31,7 +32,6 @@ class ParakeetEngine: SpeechToTextEngine {
     private var manager: AsrManager?
     private var preferredWords: [String] = []
     private var keywordModels: CtcModels?
-    private var vocabulary: (words: [String], session: VocabularyBoostingSession)?
     private init() {}
     func setPreferredWords(_ words: [String]) { preferredWords = words }
 
@@ -61,7 +61,6 @@ class ParakeetEngine: SpeechToTextEngine {
         await manager?.cleanup()
         manager = nil
         keywordModels = nil
-        vocabulary = nil
         isInitialized = false
         currentModelVariant = ""
     }
@@ -83,33 +82,87 @@ class ParakeetEngine: SpeechToTextEngine {
 
     func transcribe(audioFile: URL, language: String) async throws -> String {
         let result = try await result(audioFile: audioFile, language: language) { _ in }
-        guard ["en", "auto"].contains(language), let session = await vocabularySession() else { return result.text }
+        let duration = (try? await ConversationAudioStorage.duration(audioFile)) ?? 0
+        let paragraphs = duration > ConversationAlignment.longDictation
+            ? ConversationAlignment.paragraphs(in: Self.words(from: result, duration: duration)) : [result.text]
+        guard ["en", "auto"].contains(language), !preferredWords.isEmpty, ModelStorage.keywordModelsReady,
+              let session = await vocabularySession(transcript: result.text, duration: duration) else {
+            return paragraphs.joined(separator: "\n\n")
+        }
         let samples = try await Task.detached(priority: .userInitiated) {
             try AudioConverter().resampleAudioFile(audioFile)
         }.value
-        return await session.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [], audioSamples: samples)?.text
-            ?? result.text
+        guard let output = await session.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [],
+                                                 audioSamples: samples), output.wasModified else {
+            return paragraphs.joined(separator: "\n\n")
+        }
+        return Self.keepingParagraphs(paragraphs, in: output.text, replacements: output.replacements.map {
+            ($0.wordRange, ParagraphRule.wordCount($0.replacementWord ?? ""))
+        })
+    }
+
+    /// Puts the paragraph breaks back into the text after the name step, which joins all words with spaces and
+    /// can turn two words into one name. If the words do not add up, the text stays one block.
+    static func keepingParagraphs(_ paragraphs: [String], in text: String,
+                                  replacements: [(range: Range<Int>?, words: Int)]) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let counts = paragraphs.map(ParagraphRule.wordCount)
+        let ranges = replacements.compactMap { item in item.range.map { (range: $0, change: item.words - $0.count) } }
+        guard paragraphs.count > 1, ranges.count == replacements.count,
+              counts.reduce(0, +) + ranges.reduce(0, { $0 + $1.change }) == words.count else { return text }
+        var start = 0
+        var breaks = Set<Int>()
+        for count in counts.dropLast() {
+            start += count
+            guard !ranges.contains(where: { $0.range.lowerBound < start && start < $0.range.upperBound }) else { continue }
+            breaks.insert(start + ranges.reduce(0) { $1.range.upperBound <= start ? $0 + $1.change : $0 })
+        }
+        return words.enumerated().reduce(into: "") { output, word in
+            if word.offset > 0 { output += breaks.contains(word.offset) ? "\n\n" : " " }
+            output += word.element
+        }
     }
 
     /// Preferred words correct English text after decoding: FluidAudio's English CTC keyword spotter
     /// checks each word against the audio and replaces only close matches the audio supports. On a 9.6
     /// minute dictation (2026-12-17) this fixed most listed names; decode-time bias barely moved them.
-    private func vocabularySession() async -> VocabularyBoostingSession? {
-        guard !preferredWords.isEmpty, ModelStorage.keywordModelsReady else { return nil }
-        if let vocabulary, vocabulary.words == preferredWords { return vocabulary.session }
+    /// Its default settings also put names in place of ordinary words that sound alike ("same" became a
+    /// listed "Sammy"), so a name never replaces a correctly spelled word and needs a closer spelling,
+    /// stricter on long recordings. Wrong names fell from 174 to 1 in 9 hours of meetings (2026-12-21).
+    private func vocabularySession(transcript: String, duration: TimeInterval) async -> VocabularyBoostingSession? {
         do {
             let models: CtcModels
             if let keywordModels { models = keywordModels } else {
                 models = try await CtcModels.load(from: ModelStorage.keywordModelDirectory)
                 keywordModels = models
             }
-            let context = CustomVocabularyContext(terms: preferredWords.map { CustomVocabularyTerm(text: $0) })
-            let session = try await VocabularyBoostingSession(vocabulary: context, ctcModels: models)
-            vocabulary = (preferredWords, session)
-            return session
+            return try await VocabularyBoostingSession(
+                vocabulary: CustomVocabularyContext(terms: Self.vocabularyTerms(preferredWords, transcript: transcript)),
+                ctcModels: models, thresholds: .init(minSimilarity: duration > 600 ? 0.7 : 0.6))
         } catch {
             print("Preferred words unavailable for Parakeet: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    /// Each preferred word with the transcript's ordinary words it must never replace, apart from its own
+    /// parts: "Santana Row" may still correct "row".
+    static func vocabularyTerms(_ names: [String], transcript: String) -> [CustomVocabularyTerm] {
+        let ordinary = ordinaryWords(in: transcript)
+        return names.map { name in
+            let own = Set(name.lowercased().split(separator: " ").map(String.init))
+            return CustomVocabularyTerm(text: name, neverReplace: ordinary.filter { !own.contains($0) })
+        }
+    }
+
+    /// The words of the transcript that the macOS spelling check accepts as English, in lowercase.
+    static func ordinaryWords(in text: String) -> [String] {
+        let words = Set(text.lowercased().replacingOccurrences(of: "’", with: "'")
+            .components(separatedBy: CharacterSet.letters.union(CharacterSet(charactersIn: "'")).inverted)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) })
+        return words.filter { word in
+            !word.isEmpty && NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false,
+                inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
         }
     }
 

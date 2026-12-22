@@ -1,5 +1,7 @@
 import XCTest
+import AVFoundation
 import FluidAudio
+import SoundAnalysis
 @testable import Yapper
 
 @MainActor
@@ -15,6 +17,7 @@ private final class ControlledConversationProcessor: ConversationProcessing {
     var release: CheckedContinuation<Void, Never>?
     var diarizationCount = 0
     var requestedWordTimestamps: [Bool] = []
+    var laughs: Result<[ConversationLaugh], Error> = .success([])
 
     func transcribe(_ url: URL, variant: String, language: String, wordTimestamps: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> [ConversationWord] {
         requestedWordTimestamps.append(wordTimestamps)
@@ -32,6 +35,8 @@ private final class ControlledConversationProcessor: ConversationProcessing {
         if let diarizeError { throw diarizeError }
         return turns
     }
+
+    func laughs(in url: URL) async throws -> [ConversationLaugh] { try laughs.get() }
 }
 
 @MainActor
@@ -61,6 +66,41 @@ final class ConversationServiceTests: XCTestCase {
         XCTAssertTrue(result.speakerIDs.isEmpty)
         XCTAssertTrue(result.warning?.contains("full unlabeled transcript was kept") == true)
         XCTAssertFalse(service.isProcessing)
+    }
+
+    func testLaughsAreMarkedAndAFailedSearchKeepsTheTranscript() async throws {
+        let processor = ControlledConversationProcessor()
+        processor.laughs = .success([ConversationLaugh(start: 1.5, end: 2.5)])
+        let service = ConversationService(processor: processor, gate: NativeInferenceGate())
+        for speakers in [true, false] {
+            var result = try await service.process(audio, variant: "openai_whisper-large-v3-v20240930_turbo", detectSpeakers: speakers)
+            result.timestampsVisible = false
+            XCTAssertEqual(result.formattedText, (speakers ? "Speaker 1: " : "") + "um German\n\n(laughter)")
+            XCTAssertEqual(result.plainText, " um German")
+        }
+        processor.laughs = .failure(ConversationError.invalidAudio)
+        let result = try await service.process(audio, variant: "openai_whisper-large-v3-v20240930_turbo", detectSpeakers: true)
+        XCTAssertEqual(result.plainText, " um German")
+        XCTAssertNil(result.laughs)
+        XCTAssertNil(result.warning)
+    }
+
+    func testOverlappingLaughterWindowsAreOneLaugh() {
+        let windows = [ConversationLaugh(start: 3, end: 4), .init(start: 0, end: 1), .init(start: 0.5, end: 1.5), .init(start: 1.5, end: 2.5)]
+        XCTAssertEqual(LaughterDetector.join(windows), [.init(start: 0, end: 1.5), .init(start: 1.5, end: 2.5), .init(start: 3, end: 4)])
+    }
+
+    func testSoundClassifierKnowsTheLaughterSoundsAndHearsNoneInSilence() async throws {
+        let known = try SNClassifySoundRequest(classifierIdentifier: .version1).knownClassifications
+        XCTAssertTrue(LaughterDetector.sounds.isSubset(of: known), "\(LaughterDetector.sounds.subtracting(known))")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        buffer.frameLength = 48_000
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        let laughs = try await LaughterDetector.laughs(in: url)
+        XCTAssertTrue(laughs.isEmpty)
     }
 
     func testTranscriptionFailureAndSilence() async throws {

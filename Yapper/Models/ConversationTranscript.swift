@@ -9,6 +9,14 @@ struct ConversationSegment: Identifiable, Codable, Equatable, Sendable {
     var originalText: String? = nil
 }
 
+/// A laugh in the recording. It is kept beside the words, so word counts, search and previews never see it.
+nonisolated struct ConversationLaugh: Codable, Equatable, Sendable {
+    static let tag = "(laughter)"
+    let start: TimeInterval
+    let end: TimeInterval
+    var middle: TimeInterval { (start + end) / 2 }
+}
+
 struct ConversationTranscript: Codable, Equatable, Sendable {
     var segments: [ConversationSegment]
     var speakerNames: [String: String] = [:]
@@ -18,6 +26,8 @@ struct ConversationTranscript: Codable, Equatable, Sendable {
     /// Optional for backward-compatible decoding. Existing transcripts keep
     /// the timestamped presentation they were saved with before this setting.
     var timestampsVisible: Bool? = nil
+    /// Optional for the same reason; nil also when no laugh was found.
+    var laughs: [ConversationLaugh]? = nil
 
     var plainText: String { segments.map(\.text).joined() }
     /// One line of spoken words for list rows: no timestamps, labels, or review marks.
@@ -81,23 +91,43 @@ struct ConversationTranscript: Codable, Equatable, Sendable {
         return blocks
     }
 
-    /// Paragraph mode ignores silent gaps. It keeps real speaker changes, but
-    /// a transcript without speaker labels becomes one continuous paragraph.
+    /// Paragraph mode starts a paragraph at each speaker change and, inside a turn or a transcript
+    /// without speakers, where `ParagraphRule` finds a break.
     var paragraphBlocks: [ConversationReadingBlock] {
-        guard speakerDetectionRequested else {
-            return segments.isEmpty ? [] : [ConversationReadingBlock(segments: segments, speakerID: nil)]
-        }
-        return readingBlocks.reduce(into: []) { blocks, block in
-            if let previous = blocks.last, previous.speakerID == block.speakerID {
-                blocks[blocks.count - 1].segments.append(contentsOf: block.segments)
-            } else {
-                blocks.append(block)
+        let passages = speakerDetectionRequested || segments.isEmpty
+            ? readingBlocks : [ConversationReadingBlock(segments: segments, speakerID: nil)]
+        var blocks: [ConversationReadingBlock] = []
+        var words = 0
+        for passage in passages {
+            for segment in passage.segments {
+                let previous = blocks.last
+                let sameTurn = previous?.speakerID == passage.speakerID
+                if sameTurn, let last = previous?.segments.last,
+                   !ParagraphRule.breaks(after: last.text, pause: segment.start - last.end, words: words,
+                                         speakers: speakerDetectionRequested) {
+                    blocks[blocks.count - 1].segments.append(segment)
+                } else {
+                    words = 0
+                    blocks.append(ConversationReadingBlock(segments: [segment], speakerID: passage.speakerID,
+                                                           continuesTurn: previous != nil && sameTurn))
+                }
+                words += ParagraphRule.wordCount(segment.text)
             }
         }
+        return blocks
     }
 
     var displayedBlocks: [ConversationReadingBlock] {
-        showsTimestamps ? readingBlocks : paragraphBlocks
+        var blocks = showsTimestamps ? readingBlocks : paragraphBlocks
+        guard let laughs, !laughs.isEmpty, !blocks.isEmpty else { return blocks }
+        let spans = segments.map { (start: $0.start, end: $0.end) }
+        let gaps = Set(laughs.map { ConversationAlignment.nearestGap(to: $0.middle, in: spans) })
+        let followers = Set(gaps.filter { $0 < segments.count }.map { segments[$0].id })
+        for index in blocks.indices {
+            blocks[index].laughsBefore = followers.intersection(blocks[index].segments.map(\.id))
+        }
+        blocks[blocks.count - 1].endsWithLaugh = gaps.contains(segments.count)
+        return blocks
     }
 
     func readingText(for block: ConversationReadingBlock) -> String {
@@ -105,22 +135,27 @@ struct ConversationTranscript: Codable, Equatable, Sendable {
     }
 
     var formattedText: String {
-        let text = displayedBlocks.map { block in
-            let passage = block.segments.map { segment in
-                guard speakerDetectionRequested && segment.speakerID == nil else { return segment.text }
+        var lines: [String] = []
+        for block in displayedBlocks {
+            if block.startsWithLaugh { lines.append(ConversationLaugh.tag) }
+            let passage = block.segments.reduce(into: "") { text, segment in
+                if block.hasLaugh(before: segment) {
+                    text += (text.last?.isWhitespace == true ? "" : " ") + ConversationLaugh.tag
+                        + (segment.text.first?.isWhitespace == true ? "" : " ")
+                }
+                guard speakerDetectionRequested && segment.speakerID == nil else { text += segment.text; return }
                 let trailing = String(segment.text.reversed().prefix(while: \.isWhitespace).reversed())
-                return String(segment.text.dropLast(trailing.count)) + "†" + trailing
-            }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                text += String(segment.text.dropLast(trailing.count)) + "†" + trailing
+            }.trimmingCharacters(in: .whitespacesAndNewlines)
+            let speaker = block.speakerID.map { speakerName(for: $0) } ?? "Needs review"
             if showsTimestamps {
-                let label = speakerDetectionRequested
-                    ? " \(block.speakerID.map { speakerName(for: $0) } ?? "Needs review"):" : ""
-                return "[\(Self.timestamp(block.start))]\(label) \(passage)"
+                lines.append("[\(Self.timestamp(block.start))]\(speakerDetectionRequested ? " \(speaker):" : "") \(passage)")
+            } else {
+                lines.append(speakerDetectionRequested && !block.continuesTurn ? "\(speaker): \(passage)" : passage)
             }
-            if speakerDetectionRequested {
-                return "\(block.speakerID.map { speakerName(for: $0) } ?? "Needs review"): \(passage)"
-            }
-            return passage
-        }.joined(separator: showsTimestamps ? "\n" : "\n\n")
+            if block.endsWithLaugh { lines.append(ConversationLaugh.tag) }
+        }
+        let text = lines.joined(separator: showsTimestamps ? "\n" : "\n\n")
         return unassignedCount > 0 ? text + "\n\n† Speaker attribution needs review for the marked words." : text
     }
 
@@ -140,8 +175,37 @@ struct SpeakerAssignmentSnapshot: Codable, Equatable, Sendable {
 struct ConversationReadingBlock: Identifiable {
     var segments: [ConversationSegment]
     let speakerID: String?
+    /// A later paragraph of the same turn, shown without repeating the speaker's name.
+    var continuesTurn = false
+    /// IDs of the segments a laugh comes right before.
+    var laughsBefore: Set<Int> = []
+    var endsWithLaugh = false
     var id: Int { segments[0].id }
     var start: TimeInterval { segments[0].start }
+    /// A laugh between two blocks gets its own line; one inside a block stays between its words.
+    var startsWithLaugh: Bool { laughsBefore.contains(id) }
+    func hasLaugh(before segment: ConversationSegment) -> Bool {
+        segment.id != id && laughsBefore.contains(segment.id)
+    }
+}
+
+/// Where a new paragraph starts. With speakers the turns already divide the text, so only a long pause or
+/// a long turn does. Windows applies the same rules (`ParagraphRule` in Yapper.Core/Transcript.cs).
+enum ParagraphRule {
+    static let longPause: TimeInterval = 2
+    static let sentencePause: TimeInterval = 0.8
+    static let longParagraph = 60
+
+    static func breaks(after text: String, pause: TimeInterval, words: @autoclosure () -> Int, speakers: Bool) -> Bool {
+        guard endsSentence(text) else { return !speakers && pause >= longPause }
+        return pause >= (speakers ? longPause : sentencePause) || words() >= longParagraph
+    }
+
+    static func endsSentence(_ text: String) -> Bool {
+        text.last { !$0.isWhitespace && !"\"'”’)]".contains($0) }.map { ".?!।。？！".contains($0) } ?? false
+    }
+
+    static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 }
 
 struct ConversationWord: Equatable, Sendable {
@@ -183,7 +247,10 @@ enum ConversationAlignment {
         return chunks
     }
 
-    static func align(words: [ConversationWord], turns: [ConversationSpeakerTurn], detectSpeakers: Bool) -> ConversationTranscript {
+    /// Segments split at speaker changes, pauses over 1 s, paragraph starts and laughs, so the saved segment
+    /// times are enough to show paragraphs and to place each laugh between the right words.
+    static func align(words: [ConversationWord], turns: [ConversationSpeakerTurn], detectSpeakers: Bool,
+                      laughs: [ConversationLaugh] = []) -> ConversationTranscript {
         let sortedTurns = turns.filter { $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start }
             .sorted { $0.start == $1.start ? $0.speakerID < $1.speakerID : $0.start < $1.start }
         var validTurns: [ConversationSpeakerTurn] = []
@@ -197,9 +264,11 @@ enum ConversationAlignment {
             }
         }
         let assigned = detectSpeakers ? speakers(for: words, turns: validTurns) : Array(repeating: nil, count: words.count)
+        let laughStarts = wordsAfterLaughs(laughs, words: words)
         var names: [String: String] = [:]
         var segments: [ConversationSegment] = []
-        for (word, candidate) in zip(words, assigned) where !word.text.isEmpty {
+        var paragraphWords = 0
+        for (index, (word, candidate)) in zip(words, assigned).enumerated() where !word.text.isEmpty {
             var speaker: String?
             if let candidate {
                 if names[candidate] == nil { names[candidate] = String(names.count + 1) }
@@ -207,14 +276,75 @@ enum ConversationAlignment {
             }
             let start = word.start.isFinite ? max(0, word.start) : (segments.last?.end ?? 0)
             let end = word.end.isFinite ? max(start, word.end) : start
-            if let last = segments.last, last.speakerID == speaker, start >= last.start, start - last.end <= 1 {
+            let last = segments.last
+            let newParagraph = last.map { last in
+                last.speakerID != speaker || (startsWord(word, after: last.text) && ParagraphRule.breaks(
+                    after: last.text, pause: start - last.end,
+                    words: paragraphWords + ParagraphRule.wordCount(last.text), speakers: detectSpeakers))
+            } ?? true
+            // A period that comes late, after the pause, still belongs to the words before it.
+            let followsOn = start - (last?.end ?? start) <= 1 || !hasLetters(word)
+            if let last, !newParagraph, start >= last.start, followsOn, !laughStarts.contains(index) {
                 segments[segments.count - 1].text += word.text
                 segments[segments.count - 1].end = max(last.end, end)
             } else {
+                paragraphWords = newParagraph ? 0 : paragraphWords + ParagraphRule.wordCount(last?.text ?? "")
                 segments.append(ConversationSegment(id: segments.count, start: start, end: end, text: word.text, speakerID: speaker))
             }
         }
-        return ConversationTranscript(segments: segments, speakerDetectionRequested: detectSpeakers)
+        return ConversationTranscript(segments: segments, speakerDetectionRequested: detectSpeakers,
+                                      laughs: laughs.isEmpty ? nil : laughs)
+    }
+
+    /// A token without leading space continues its word. Scripts without spaces have no such mark, so any
+    /// token that is not punctuation counts there.
+    private static func startsWord(_ word: ConversationWord, after text: String) -> Bool {
+        guard let first = word.text.first, let last = text.last else { return true }
+        if first.isWhitespace || last.isWhitespace { return true }
+        return ParagraphRule.endsSentence(text) && first.isLetter && !first.isCased
+    }
+
+    private static func hasLetters(_ word: ConversationWord) -> Bool {
+        word.text.contains { $0.isLetter || $0.isNumber }
+    }
+
+    /// The gap between spans nearest `time`: 0 is before the first span, `spans.count` after the last.
+    static func nearestGap(to time: TimeInterval, in spans: [(start: TimeInterval, end: TimeInterval)]) -> Int {
+        var nearest = (gap: 0, distance: TimeInterval.infinity)
+        for gap in 0...spans.count {
+            let before = gap == 0 ? 0 : spans[gap - 1].end - time
+            let after = gap == spans.count ? 0 : time - spans[gap].start
+            let distance = max(before, after, 0)
+            if distance < nearest.distance { nearest = (gap, distance) }
+        }
+        return nearest.gap
+    }
+
+    /// Indices of the tokens that start the word after each laugh.
+    private static func wordsAfterLaughs(_ laughs: [ConversationLaugh], words: [ConversationWord]) -> Set<Int> {
+        guard !laughs.isEmpty else { return [] }
+        var starts: [Int] = []
+        var spans: [(start: TimeInterval, end: TimeInterval)] = []
+        var previous = ""
+        for (index, word) in words.enumerated() where !word.text.isEmpty {
+            if starts.isEmpty || startsWord(word, after: previous) {
+                starts.append(index)
+                spans.append((word.start, word.end))
+            } else {
+                spans[spans.count - 1].end = max(spans[spans.count - 1].end, word.end)
+            }
+            previous = word.text
+        }
+        return Set(laughs.map { nearestGap(to: $0.middle, in: spans) }.filter { $0 < starts.count }.map { starts[$0] })
+    }
+
+    /// Dictations longer than this get paragraphs; shorter ones stay one block of text.
+    static let longDictation: TimeInterval = 120
+
+    /// The paragraphs of a dictation, by the rules for a transcript without speakers.
+    static func paragraphs(in words: [ConversationWord]) -> [String] {
+        let transcript = align(words: words, turns: [], detectSpeakers: false)
+        return transcript.paragraphBlocks.map(transcript.readingText).filter { !$0.isEmpty }
     }
 
     /// Gives each word the speaker whose turns overlap it most, or the nearest turn within 1 s.
@@ -228,9 +358,11 @@ enum ConversationAlignment {
             guard (word.hasReliableTiming || word.allowsWholeRangeAssignment),
                   word.start.isFinite, word.end.isFinite, word.end > word.start else { continue }
             // A token without leading space continues its word; scripts without spaces fall back to ~1 s pieces.
-            if let last = groups.last, let first = word.text.first, !first.isWhitespace,
-               last.indices.last == index - 1, word.start - last.start <= 1 {
-                groups[groups.count - 1] = (last.indices + [index], last.start, max(last.end, word.end))
+            // Punctuation can come later than that; it joins its word without stretching the word's time.
+            if let last = groups.last, let first = word.text.first, !first.isWhitespace, last.indices.last == index - 1,
+               word.start - last.start <= 1 || !hasLetters(word) {
+                groups[groups.count - 1] = (last.indices + [index], last.start,
+                                            word.start - last.start <= 1 ? max(last.end, word.end) : last.end)
             } else {
                 groups.append(([index], word.start, word.end))
             }
@@ -270,11 +402,36 @@ enum ConversationAlignment {
             }
             position = after
         }
+        moveChangesToSentenceEnds(&labels, texts: groups.map { group in group.indices.map { words[$0].text }.joined() })
         var result = [String?](repeating: nil, count: words.count)
         for (group, label) in zip(groups, labels) {
             for index in group.indices { result[index] = label }
         }
         return result
+    }
+
+    /// Speaker turns often start or end a word or two inside a sentence. One to three words cut off from a
+    /// longer rest of their sentence join it. On AMI meetings this took speaker changes in the middle of a
+    /// sentence from 1.6 to 0.7 per 100 words, and words with the right speaker from 98.3% to 98.1% (2026-12-21).
+    private static func moveChangesToSentenceEnds(_ labels: inout [String?], texts: [String]) {
+        let counts = texts.map { max(1, ParagraphRule.wordCount($0)) }
+        func isShort(_ part: Range<Int>, beside rest: Range<Int>) -> Bool {
+            let words = counts[part].reduce(0, +)
+            return words <= 3 && words < counts[rest].reduce(0, +)
+        }
+        var start = 0
+        for index in texts.indices where ParagraphRule.endsSentence(texts[index]) {
+            let end = index + 1
+            defer { start = end }
+            if let change = (start..<end).first(where: { labels[$0] != labels[start] }),
+               labels[start] != nil, let next = labels[change], isShort(start..<change, beside: change..<end) {
+                for word in start..<change { labels[word] = next }
+            }
+            if let last = (start..<end).last(where: { labels[$0] != labels[index] }),
+               labels[index] != nil, let previous = labels[last], isShort(last + 1..<end, beside: start..<last + 1) {
+                for word in last + 1..<end { labels[word] = previous }
+            }
+        }
     }
 
     static func preservingText(_ text: String, words: [ConversationWord], start: TimeInterval, end: TimeInterval) -> [ConversationWord] {
