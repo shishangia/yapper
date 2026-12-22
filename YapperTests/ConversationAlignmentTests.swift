@@ -274,6 +274,24 @@ final class ConversationAlignmentTests: XCTestCase {
         XCTAssertEqual(transcript.formattedText, "First whole segment. (laughter) Second one")
     }
 
+    func testDictationParagraphsSurviveTheNameStepAndCleanup() {
+        let words = spoken("Open the code x page. Then we go on. Ask santa anna row today.", pauses: [5: 1, 9: 1])
+        let paragraphs = ConversationAlignment.paragraphs(in: words)
+        XCTAssertEqual(paragraphs, ["Open the code x page.", "Then we go on.", "Ask santa anna row today."])
+        // Two words became one name, then three words became two.
+        let text = ParakeetEngine.keepingParagraphs(paragraphs,
+            in: "Open the Codex page. Then we go on. Ask Santana Row today.", replacements: [(2..<4, 1), (10..<13, 2)])
+        XCTAssertEqual(text, "Open the Codex page.\n\nThen we go on.\n\nAsk Santana Row today.")
+        let normalized = WhisperService.normalizedTranscription(from: text)
+        XCTAssertEqual(DictationCleanup.apply(to: normalized, enabled: true), text)
+        XCTAssertEqual(DictationCleanup.apply(to: normalized, enabled: false), text)
+        // Words that do not add up, or a replacement without a position, leave one block.
+        for replacements: [(range: Range<Int>?, words: Int)] in [[(2..<4, 2)], [(nil, 1), (10..<13, 2)]] {
+            XCTAssertEqual(ParakeetEngine.keepingParagraphs(paragraphs, in: "Open the Codex page. Then", replacements: replacements),
+                           "Open the Codex page. Then")
+        }
+    }
+
     func testPreviewTextIsOneLineWithoutTimestampsOrReviewMarks() {
         let transcript = ConversationTranscript(segments: [
             .init(id: 0, start: 0, end: 1, text: " Hello\n\n", speakerID: "1"),

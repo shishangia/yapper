@@ -83,6 +83,20 @@ final class ModelCatalogTests: XCTestCase {
                           CohereCatalog.requiredFileSets(for: CohereCatalog.variant)[0])
     }
 
+    @MainActor
+    func testNamesNeverReplaceOrdinaryWordsExceptTheirOwnParts() throws {
+        let transcript = "Give me the code, it's the same row as Sammy’s. Codx xqzt."
+        let ordinary = Set(ParakeetEngine.ordinaryWords(in: transcript))
+        XCTAssertTrue(ordinary.isSuperset(of: ["give", "code", "it's", "same", "row"]), "\(ordinary)")
+        XCTAssertTrue(ordinary.isDisjoint(with: ["codx", "xqzt", ""]), "\(ordinary)")
+        let terms = ParakeetEngine.vocabularyTerms(["Codex", "Santana Row"], transcript: transcript)
+        XCTAssertEqual(terms.map(\.text), ["Codex", "Santana Row"])
+        XCTAssertTrue(try XCTUnwrap(terms[0].neverReplace).contains("row"))
+        let own = try XCTUnwrap(terms[1].neverReplace)
+        XCTAssertFalse(own.contains("row"))
+        XCTAssertTrue(own.contains("code"))
+    }
+
     func testLanguageNamesAreSharedAcrossScreens() {
         XCTAssertEqual(ModelSelection.languageName(for: "auto"), "Detect automatically")
         XCTAssertEqual(ModelSelection.languageName(for: "hinglish"), "Hinglish (Latin script)")
